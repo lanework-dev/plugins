@@ -56,7 +56,7 @@ var import_node_fs6 = require("node:fs");
 var import_node_os7 = require("node:os");
 var import_node_path9 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.5.7/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.5.8/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -307,7 +307,8 @@ var CONTROL_TOOL_LIMITS = {
   SUMMARY_MAX: 120,
   MESSAGES_PER_HOUR: 20,
   LOOP_MINUTES_MIN: 5,
-  LOOP_MINUTES_MAX: 1440
+  LOOP_MINUTES_MAX: 1440,
+  ADOPT_NOTE_MAX: 500
 };
 var L = CONTROL_TOOL_LIMITS;
 var SUMMARY = {
