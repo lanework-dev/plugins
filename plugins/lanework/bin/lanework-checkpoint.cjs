@@ -56,7 +56,7 @@ var import_node_fs6 = require("node:fs");
 var import_node_os7 = require("node:os");
 var import_node_path9 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.5.8/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.5.10/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -300,6 +300,10 @@ var CONTROL_TOOL_LIMITS = {
   READ_CHARS_DEFAULT: 1500,
   MEMORY_NOTES_MAX: 8000,
   LEAD_NAME_MAX: 60,
+  ROLE_NAME_MAX: 40,
+  CHAIN_STEPS_MAX: 8,
+  CHAIN_ROUNDS_MAX: 3,
+  CHAIN_CHECK_MAX: 500,
   LEAD_INSTRUCTIONS_MAX: 20000,
   LEAD_CONTEXT_FILES_MAX: 20,
   THREAD_READ_LIMIT_MAX: 20,
@@ -2060,7 +2064,8 @@ var MIGRATIONS = [
 var ADDITIVE_COLUMNS = [
   { table: "project_issues", column: "started_at", type: "TEXT" },
   { table: "project_issues", column: "completed_at", type: "TEXT" },
-  { table: "projects", column: "avatar", type: "TEXT" }
+  { table: "projects", column: "avatar", type: "TEXT" },
+  { table: "projects", column: "move_lock", type: "TEXT" }
 ];
 function hasColumns(db) {
   return ADDITIVE_COLUMNS.every(({ table, column }) => db.prepare(`PRAGMA table_info(${table})`).all().some((row) => row.name === column));
@@ -2166,6 +2171,9 @@ var DEFAULT_CATEGORIES = [
 var TAG_MAX = 3;
 
 // apps/desktop/electron/local-store/types.ts
+var MOVING_MESSAGE = "This board is moving to the cloud; try again in a moment.";
+var MOVED_MESSAGE = "This board moved to the cloud. Open the cloud copy to change it.";
+
 class LocalStoreError extends Error {
   code;
   constructor(code, message) {
@@ -2578,10 +2586,25 @@ function toProject(row) {
     cloudId: row.cloud_id,
     syncedAt: row.synced_at,
     avatar: row.avatar ? parseProjectAvatar(parseJson(row.avatar, null)) : null,
+    moveLock: row.move_lock ? parseMoveLock(row.move_lock) : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at
   };
+}
+function parseMoveLock(raw) {
+  const value = parseJson(raw, null);
+  return {
+    id: typeof value?.id === "string" && value.id ? value.id : raw,
+    startedAt: typeof value?.startedAt === "string" ? value.startedAt : "",
+    repo: typeof value?.repo === "string" ? value.repo : null
+  };
+}
+function checkWritable(project, asMove, options = {}) {
+  if (project.moveLock && project.moveLock.id !== asMove)
+    throw new LocalStoreError("locked", MOVING_MESSAGE);
+  if (options.moved !== false && project.syncedAt)
+    throw new LocalStoreError("locked", MOVED_MESSAGE);
 }
 function notFound(what) {
   throw new LocalStoreError("not_found", `${what} not found`);
@@ -2685,9 +2708,10 @@ class LocalStore {
       return this.#project(id);
     });
   }
-  updateProject(ref, input) {
+  updateProject(ref, input, options = {}) {
     return this.#write(() => {
       const current = this.#project(ref);
+      checkWritable(current, options.asMove, { moved: false });
       const name = input.name === undefined ? current.name : input.name.trim();
       if (!name)
         invalid2("a project needs a name");
@@ -2708,6 +2732,7 @@ class LocalStore {
   deleteProject(ref) {
     this.#write(() => {
       const current = this.#project(ref);
+      checkWritable(current, undefined, { moved: false });
       const now = this.#now();
       this.#run("UPDATE projects SET deleted_at = ?, updated_at = ? WHERE id = ?", now, now, current.id);
     });
@@ -2721,11 +2746,39 @@ class LocalStore {
       invalid2(`not a git remote: ${remote}`);
     return this.#write(() => {
       const current = this.#project(ref);
+      checkWritable(current, undefined, { moved: false });
       const now = this.#now();
       if (repo)
         this.#releaseRepo(repo, now);
       this.#run("UPDATE projects SET repo_url = ?, updated_at = ? WHERE id = ?", repo, now, current.id);
       return this.#project(current.id);
+    });
+  }
+  lockForMove(ref, lock) {
+    return this.#write(() => {
+      const current = this.#project(ref);
+      if (current.syncedAt)
+        throw new LocalStoreError("locked", MOVED_MESSAGE);
+      if (current.moveLock && current.moveLock.id !== lock.id)
+        throw new LocalStoreError("locked", MOVING_MESSAGE);
+      const held = {
+        id: lock.id,
+        startedAt: current.moveLock?.startedAt || this.#now(),
+        repo: lock.repo
+      };
+      this.#run("UPDATE projects SET move_lock = ? WHERE id = ?", JSON.stringify(held), current.id);
+      return held;
+    });
+  }
+  releaseMoveLock(ref, id) {
+    return this.#write(() => {
+      const current = this.getProject(ref);
+      if (!current?.moveLock)
+        return false;
+      if (id !== undefined && current.moveLock.id !== id)
+        return false;
+      this.#run("UPDATE projects SET move_lock = NULL WHERE id = ?", current.id);
+      return true;
     });
   }
   findProjectsByRepo(remote) {
@@ -2904,9 +2957,10 @@ class LocalStore {
     }
     return parentId;
   }
-  createWorkItem(projectRef, input) {
+  createWorkItem(projectRef, input, options = {}) {
     return this.#write(() => {
       const project = this.#project(projectRef);
+      checkWritable(project, options.asMove);
       const { config } = project;
       const now = this.#now();
       const title = checkTitle(input.title);
@@ -2960,8 +3014,9 @@ class LocalStore {
   updateWorkItem(ref, input, options = {}) {
     return this.#write(() => {
       const row = this.#resolve(ref, options);
-      this.#checkRevision(row, options);
       const project = this.#project(row.project_id);
+      checkWritable(project, options.asMove);
+      this.#checkRevision(row, options);
       const { config } = project;
       const sets = [];
       const params = [];
@@ -3010,6 +3065,7 @@ class LocalStore {
   deleteWorkItem(ref, options = {}) {
     return this.#write(() => {
       const row = this.#resolve(ref, options);
+      checkWritable(this.#project(row.project_id), options.asMove);
       this.#checkRevision(row, options);
       return this.#touch(row.id, ["deleted_at = ?", "checkpoint = NULL"], [this.#now()]);
     });
@@ -3017,6 +3073,7 @@ class LocalStore {
   restoreWorkItem(ref, options = {}) {
     return this.#write(() => {
       const row = this.#resolve(ref, { ...options, includeDeleted: true });
+      checkWritable(this.#project(row.project_id), undefined);
       if (!row.deleted_at)
         return toCardDetail(row);
       const rank = this.#rankFor(row.project_id, row.status, null, row.id);
@@ -3026,8 +3083,10 @@ class LocalStore {
   setStatus(ref, columnKey, options = {}) {
     return this.#write(() => {
       const row = this.#resolve(ref, options);
+      const project = this.#project(row.project_id);
+      checkWritable(project, options.asMove);
       this.#checkRevision(row, options);
-      const { config } = this.#project(row.project_id);
+      const { config } = project;
       const status = columnKey ? checkColumn(config, columnKey) : row.status;
       if (status === row.status && !options.placement)
         return toCardDetail(row);
@@ -3050,6 +3109,7 @@ class LocalStore {
   toggleChecklistItem(ref, key, patch, options = {}) {
     return this.#write(() => {
       const row = this.#resolve(ref, options);
+      checkWritable(this.#project(row.project_id), options.asMove);
       this.#checkRevision(row, options);
       const checklist = parseJson(row.checklist, []);
       const item = checklist.find((entry) => entry.key === key);
@@ -3080,7 +3140,9 @@ class LocalStore {
     const content = normalizeCheckpoint(request);
     return this.#write(() => {
       const row = this.#resolve(ref, { project: writer.project });
-      const { config } = this.#project(row.project_id);
+      const project = this.#project(row.project_id);
+      checkWritable(project, undefined);
+      const { config } = project;
       if (isClosedColumn(config, row.status))
         throw new LocalStoreError("conflict", "a finished or archived card takes no checkpoints");
       const checkpoint = {
