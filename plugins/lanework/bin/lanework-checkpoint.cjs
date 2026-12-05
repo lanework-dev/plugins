@@ -1070,6 +1070,57 @@ function toolInputSchema(shape) {
 // apps/desktop/electron/main/git/runner.ts
 var import_node_child_process2 = require("node:child_process");
 
+// apps/desktop/shared/worktree.ts
+var MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+var DOCUMENT_TYPES = new Set([
+  "txt",
+  "md",
+  "markdown",
+  "rtf",
+  "pdf",
+  "csv",
+  "tsv",
+  "json",
+  "yaml",
+  "yml",
+  "toml",
+  "log",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "bmp",
+  "tiff",
+  "heic",
+  "ico",
+  "mp3",
+  "wav",
+  "m4a",
+  "aac",
+  "flac",
+  "ogg",
+  "mp4",
+  "mov",
+  "m4v",
+  "webm",
+  "mkv",
+  "avi",
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "ppt",
+  "pptx",
+  "odt",
+  "ods",
+  "odp",
+  "pages",
+  "numbers",
+  "key",
+  "epub"
+]);
+
 // apps/desktop/electron/main/harness/shell.ts
 var import_node_child_process = require("node:child_process");
 var import_node_os = require("node:os");
@@ -1081,12 +1132,29 @@ function defaultShell(env = process.env) {
   const file = env.LANEWORK_TERMINAL_SHELL || env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/bash");
   return { file, args: ["-l"] };
 }
+var CLAUDE_HOST_SESSION_VARIABLES = [
+  "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_HOST_SESSION_ID",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_DESKTOP_APP_VERSION",
+  "CLAUDE_EFFORT",
+  "CLAUDE_PID",
+  "CLAUDE_AGENT_SDK_VERSION"
+];
+var CLAUDE_HOST = new Set(CLAUDE_HOST_SESSION_VARIABLES);
 function shellEnv(env) {
   const out = {};
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined)
       continue;
     if (key.startsWith("LANEWORK_") || key.startsWith("ELECTRON_"))
+      continue;
+    if (CLAUDE_HOST.has(key))
       continue;
     out[key] = value;
   }
@@ -1202,6 +1270,16 @@ var READ_FLAGS = [
 ];
 class GitMissingError extends Error {
 }
+function silentFailure(args, error, options) {
+  const verb = args[0] ?? "git";
+  const seconds = Math.round((options.timeout ?? DEFAULT_TIMEOUT) / 1000);
+  const after = seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60} minute${seconds === 60 ? "" : "s"}` : `${seconds} seconds`;
+  const remote = verb === "push" || verb === "pull" || verb === "fetch";
+  if (error.killed || error.signal)
+    return remote ? `git ${verb} did not finish in ${after} and was stopped. The network may be slow, or a hook may take long: run it once in a terminal to see where it waits.` : `git ${verb} did not finish in ${after} and was stopped.`;
+  const code = typeof error.code === "number" ? ` (exit code ${error.code})` : "";
+  return `git ${verb} failed without saying why${code}. Run it in a terminal to see the reason.`;
+}
 async function exec(flags, cwd, args, options) {
   const ok = options.ok ?? [0];
   const env = await withLoginPath(options.env ?? process.env);
@@ -1222,7 +1300,7 @@ async function exec(flags, cwd, args, options) {
       if (code !== null && ok.includes(code))
         return resolve({ stdout, code });
       const message = options.encoding === "base64" ? Buffer.from(stderr, "base64").toString("utf8") : stderr || stdout;
-      const said = (message || error.message).trim();
+      const said = message.trim() || silentFailure(args, error, options);
       reject(new Error(said.split(`
 `).slice(-6).join(`
 `).slice(0, 800)));
@@ -1235,6 +1313,7 @@ function gitRead(cwd, args, options = {}) {
 async function gitReadOut(cwd, args, options = {}) {
   return (await gitRead(cwd, args, options)).stdout;
 }
+var KEPT_ERROR = 16 * 1024;
 
 // apps/desktop/electron/main/git/trust-gate.ts
 var import_promises2 = require("node:fs/promises");
@@ -1243,6 +1322,10 @@ var import_node_path3 = require("node:path");
 // apps/desktop/electron/main/paths.ts
 var import_node_os2 = require("node:os");
 var import_node_path = require("node:path");
+
+// apps/desktop/shared/project-avatar.ts
+var PROJECT_AVATAR_SOLIDS = PROJECT_AVATAR_COLORS.slice(0, 10);
+var PROJECT_AVATAR_GRADIENTS = PROJECT_AVATAR_COLORS.slice(10);
 
 // apps/desktop/shared/conversation.ts
 var CLAUDE_MODELS = [
@@ -1319,10 +1402,6 @@ var WEB_FETCH_TOOLS = new Set([
   "webfetch",
   "fetch"
 ]);
-
-// apps/desktop/shared/project-avatar.ts
-var PROJECT_AVATAR_SOLIDS = PROJECT_AVATAR_COLORS.slice(0, 10);
-var PROJECT_AVATAR_GRADIENTS = PROJECT_AVATAR_COLORS.slice(10);
 
 // apps/desktop/shared/orchestration.ts
 var CONTROL_INPUT_MAX = 256 * 1024;
@@ -2169,6 +2248,27 @@ var DEFAULT_CATEGORIES = [
   pad: TASK_ID_PAD
 }));
 var TAG_MAX = 3;
+// apps/desktop/shared/projects.ts
+function countChecklist(items) {
+  const groups = new Map;
+  let done = 0;
+  let total = 0;
+  for (const item of items) {
+    if (item.group) {
+      groups.set(item.group, (groups.get(item.group) ?? false) || item.checked);
+      continue;
+    }
+    total += 1;
+    if (item.checked)
+      done += 1;
+  }
+  for (const picked of groups.values()) {
+    total += 1;
+    if (picked)
+      done += 1;
+  }
+  return { done, total };
+}
 
 // apps/desktop/electron/local-store/types.ts
 var MOVING_MESSAGE = "This board is moving to the cloud; try again in a moment.";
@@ -2523,10 +2623,7 @@ function toCard(row) {
     categoryKey: row.category,
     taskId: row.task_id,
     tags: parseJson(row.tags, []),
-    checklistProgress: {
-      done: checklist.filter((item) => item.checked).length,
-      total: checklist.length
-    },
+    checklistProgress: countChecklist(checklist),
     streams: parseJson(row.streams, []),
     metadata: null,
     source: null,
