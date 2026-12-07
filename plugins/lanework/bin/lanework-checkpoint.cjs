@@ -50,13 +50,13 @@ __export(exports_lanework_checkpoint, {
   snapshot: () => snapshot
 });
 module.exports = __toCommonJS(exports_lanework_checkpoint);
-var import_node_child_process5 = require("node:child_process");
+var import_node_child_process6 = require("node:child_process");
 var import_node_crypto6 = require("node:crypto");
 var import_node_fs6 = require("node:fs");
 var import_node_os7 = require("node:os");
 var import_node_path9 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.5.10/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.7.0/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -835,6 +835,13 @@ var RUN_STREAMS = "A card with streams comes back from get_review with dispatch 
 var REVIEW_SHORT = "To review a card with the user: get_review it and ask with your option " + "picker, one single-select question per pick-ONE group (recommended " + "first) and the other decisions as multi-select, at most 4 questions a " + "turn; then call review_card ONCE with exactly what they picked (unpicked " + "offered boxes false, Other text as the note). Never tick a decision they " + "did not pick. Work starts only once it answers ready: true.";
 var BOARD_INSTRUCTIONS = INTRO + FIND_BOARD + NO_BOARD + NEW_CARD + REVIEW_GATE + CHECKPOINT_FLOW + STALE + HAND_OFF + WRITE_STREAMS + RUN_STREAMS + REVIEW_SHORT;
 var BOARD_WORKER_INSTRUCTIONS = INTRO + "This connection serves only the tools for working an existing card; " + "creating, linking or reviewing cards needs the full lanework server. " + FIND_BOARD + "None, several, or no git remote: ask the user. Never pick a board by " + "its name. Do not start a card still in todo with decisions unticked. " + CHECKPOINT_FLOW + HAND_OFF + RUN_STREAMS.trimEnd();
+var ROLE_WORKER_TOOLS = [
+  "get_review",
+  "checkpoint",
+  "toggle_item",
+  "set_status"
+];
+var ROLE_WORKER_INSTRUCTIONS = "lanework is a Kanban board; you are working one card on it, with the " + "board_id and card you were given when this session started. Call " + "get_review first. A card still in todo with decisions unticked is not " + "yours to start: stop and say it needs review. A card sent back carries " + "changesRequested.reason: read it first. A checkpoint means resume: " + "re-run every check it claims passed, then continue from nextStep. " + "Tick boxes with toggle_item only for what you verified yourself; a " + "verify tick sends evidence (the command and whether it passed). Call " + "checkpoint after each item you finish and before you stop. Verified " + "work goes to the review-role lane via set_status, never to done: only " + "a human moves it there. When set_status returns retro, propose at most " + "3 lessons and ask before writing any.";
 var str = { kind: "string" };
 var num = { kind: "number" };
 var bool = { kind: "boolean" };
@@ -1068,7 +1075,7 @@ function toolInputSchema(shape) {
 }
 
 // apps/desktop/electron/main/git/runner.ts
-var import_node_child_process2 = require("node:child_process");
+var import_node_child_process3 = require("node:child_process");
 
 // apps/desktop/shared/worktree.ts
 var MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
@@ -1122,10 +1129,11 @@ var DOCUMENT_TYPES = new Set([
 ]);
 
 // apps/desktop/electron/main/harness/shell.ts
-var import_node_child_process = require("node:child_process");
+var import_node_child_process2 = require("node:child_process");
 var import_node_os = require("node:os");
 
 // apps/desktop/electron/main/terminal/shell-env.ts
+var import_node_child_process = require("node:child_process");
 function defaultShell(env = process.env) {
   if (process.platform === "win32")
     return { file: env.COMSPEC || "powershell.exe", args: [] };
@@ -1165,6 +1173,50 @@ function shellEnv(env) {
     out.LANG = "en_US.UTF-8";
   return out;
 }
+var shellGroups = new Set;
+var killsOnExit = false;
+function groupsUnder(leaders) {
+  const groups = new Set(leaders);
+  try {
+    const rows = import_node_child_process.execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
+      encoding: "utf8",
+      timeout: 2000
+    }).trim().split(`
+`).map((line) => line.trim().split(/\s+/).map(Number));
+    const under = new Set(leaders);
+    for (let grew = true;grew; ) {
+      grew = false;
+      for (const [pid, ppid, pgid] of rows)
+        if (!under.has(pid) && under.has(ppid)) {
+          under.add(pid);
+          groups.add(pgid);
+          grew = true;
+        }
+    }
+  } catch {}
+  return groups;
+}
+function killShellTree(...pids) {
+  if (process.platform === "win32" || pids.length === 0)
+    return;
+  for (const group of groupsUnder(new Set(pids))) {
+    try {
+      process.kill(-group, "SIGKILL");
+    } catch {}
+  }
+}
+function killGroupOnExit(pid) {
+  if (!pid || process.platform === "win32")
+    return () => {};
+  shellGroups.add(pid);
+  if (!killsOnExit) {
+    killsOnExit = true;
+    process.once("exit", () => killShellTree(...shellGroups));
+  }
+  return () => {
+    shellGroups.delete(pid);
+  };
+}
 
 // apps/desktop/electron/main/harness/shell.ts
 var MAX_BYTES = 256 * 1024;
@@ -1176,22 +1228,22 @@ function runInLoginShell(script, options) {
     let stderr = "";
     let settled = false;
     const keep = (text) => text.length > MAX_BYTES ? text.slice(-MAX_BYTES) : text;
-    const child = import_node_child_process.spawn(shell.file, [...shell.args, "-i", "-c", script], {
+    const child = import_node_child_process2.spawn(shell.file, [...shell.args, "-i", "-c", script], {
       cwd: import_node_os.homedir(),
       env: shellEnv(env),
       stdio: ["ignore", "pipe", "pipe"],
       detached: true
     });
+    const exited = killGroupOnExit(child.pid);
     const kill = () => {
-      try {
-        if (child.pid)
-          process.kill(-child.pid, "SIGKILL");
-      } catch {}
+      if (child.pid)
+        killShellTree(child.pid);
     };
     const settle = (code) => {
       if (settled)
         return;
       settled = true;
+      exited();
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", abort);
       resolve({ stdout, stderr, code });
@@ -1284,7 +1336,7 @@ async function exec(flags, cwd, args, options) {
   const ok = options.ok ?? [0];
   const env = await withLoginPath(options.env ?? process.env);
   return new Promise((resolve, reject) => {
-    import_node_child_process2.execFile("git", [...flags, ...args], {
+    import_node_child_process3.execFile("git", [...flags, ...args], {
       cwd,
       timeout: options.timeout ?? DEFAULT_TIMEOUT,
       maxBuffer: options.maxBuffer ?? MAX_OUTPUT,
@@ -1637,7 +1689,7 @@ async function decide(folder) {
 }
 
 // apps/desktop/electron/hook/cli.ts
-var import_node_child_process4 = require("node:child_process");
+var import_node_child_process5 = require("node:child_process");
 var import_node_fs3 = require("node:fs");
 var import_node_os6 = require("node:os");
 var import_node_path7 = require("node:path");
@@ -1961,6 +2013,10 @@ function newState() {
 
 // apps/desktop/electron/mcp-local/server.ts
 var import_node_os4 = require("node:os");
+
+// apps/desktop/shared/mcp-role.ts
+var MCP_ROLE_ENV = "LANEWORK_MCP_ROLE";
+var MCP_ROLE_WORKER = "worker";
 
 // apps/desktop/electron/local-store/driver.ts
 var import_node_module = require("node:module");
@@ -3763,6 +3819,10 @@ var KNOWN_PROTOCOL_VERSIONS = [
   "2025-11-25"
 ];
 var INSTRUCTIONS = BOARD_INSTRUCTIONS;
+function mcpRoleOf(value) {
+  return value === MCP_ROLE_WORKER ? "worker" : "full";
+}
+var WORKER_TOOLS = ROLE_WORKER_TOOLS.flatMap((name) => TOOLS.filter((tool) => tool.name === name));
 var PARSE_ERROR = -32700;
 var INVALID_REQUEST = -32600;
 var METHOD_NOT_FOUND = -32601;
@@ -3776,8 +3836,11 @@ function agentSlug(clientName) {
   const slug = name.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return slug.slice(0, 40) || "agent";
 }
-function toolList() {
-  return TOOLS.map((tool) => ({
+function toolsFor(role) {
+  return role === "worker" ? WORKER_TOOLS : TOOLS;
+}
+function toolList(role) {
+  return toolsFor(role).map((tool) => ({
     name: tool.name,
     description: tool.description,
     inputSchema: toolInputSchema(tool),
@@ -3797,10 +3860,12 @@ function text(value, isError = false) {
 
 class LocalMcpSession {
   store;
+  role;
   #agent = "agent";
   #host = import_node_os4.hostname();
-  constructor(store) {
+  constructor(store, role = "full") {
     this.store = store;
+    this.role = role;
   }
   handle(message) {
     if (typeof message !== "object" || message === null || Array.isArray(message))
@@ -3836,13 +3901,13 @@ class LocalMcpSession {
           protocolVersion: KNOWN_PROTOCOL_VERSIONS.includes(asked) ? asked : LATEST_PROTOCOL_VERSION,
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-          instructions: INSTRUCTIONS
+          instructions: this.role === "worker" ? ROLE_WORKER_INSTRUCTIONS : INSTRUCTIONS
         };
       }
       case "ping":
         return {};
       case "tools/list":
-        return { tools: toolList() };
+        return { tools: toolList(this.role) };
       case "tools/call":
         return this.#call(args);
       case "resources/list":
@@ -3854,7 +3919,7 @@ class LocalMcpSession {
     }
   }
   #call(params) {
-    const tool = TOOLS.find((entry) => entry.name === params.name);
+    const tool = toolsFor(this.role).find((entry) => entry.name === params.name);
     if (!tool)
       throw new RpcError(INVALID_PARAMS, `unknown tool ${String(params.name)}`);
     const ctx = {
@@ -3926,7 +3991,7 @@ function runLocalMcpServer(options = {}) {
       path: options.path,
       busyTimeoutMs: options.busyTimeoutMs
     });
-    const session = new LocalMcpSession(store);
+    const session = new LocalMcpSession(store, options.role ?? mcpRoleOf(process.env[MCP_ROLE_ENV]));
     let buffer = "";
     const flush = (final) => {
       let index = buffer.indexOf(`
@@ -3987,7 +4052,7 @@ function runLocalMcpServer(options = {}) {
   });
 }
 // apps/desktop/electron/hook/credential.ts
-var import_node_child_process3 = require("node:child_process");
+var import_node_child_process4 = require("node:child_process");
 var import_node_crypto4 = require("node:crypto");
 var import_node_fs2 = require("node:fs");
 var import_node_os5 = require("node:os");
@@ -4040,7 +4105,7 @@ function readSecret(api) {
     }
   }
   try {
-    return import_node_child_process3.execFileSync(SECURITY, ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", api, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+    return import_node_child_process4.execFileSync(SECURITY, ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", api, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
   } catch {
     return null;
   }
@@ -4056,7 +4121,7 @@ function writeSecret(api, secret) {
     return;
   }
   assertSafe("API address", api);
-  import_node_child_process3.execFileSync(SECURITY, ["-i"], {
+  import_node_child_process4.execFileSync(SECURITY, ["-i"], {
     input: `add-generic-password -U -s "${KEYCHAIN_SERVICE}" -a "${api}" -w "${secret}"
 `,
     stdio: ["pipe", "ignore", "inherit"]
@@ -4069,7 +4134,7 @@ function deleteSecret(api) {
     return;
   }
   try {
-    import_node_child_process3.execFileSync(SECURITY, ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", api], { stdio: "ignore" });
+    import_node_child_process4.execFileSync(SECURITY, ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", api], { stdio: "ignore" });
   } catch {}
 }
 
@@ -4087,7 +4152,7 @@ function openBrowser(url) {
   if (!opener)
     return false;
   try {
-    import_node_child_process4.spawn(opener, [url], { stdio: "ignore", detached: true }).unref();
+    import_node_child_process5.spawn(opener, [url], { stdio: "ignore", detached: true }).unref();
     return true;
   } catch {
     return false;
@@ -4140,7 +4205,7 @@ async function startDeviceLogin(api, stateDir) {
     deadline: Date.now() + DEVICE_TTL_MS
   };
   import_node_fs3.writeFileSync(file, JSON.stringify(pending), { mode: 384 });
-  import_node_child_process4.spawn(process.execPath, [process.argv[1] ?? "", "--plugin", "login-wait", file], { detached: true, stdio: "ignore" }).unref();
+  import_node_child_process5.spawn(process.execPath, [process.argv[1] ?? "", "--plugin", "login-wait", file], { detached: true, stdio: "ignore" }).unref();
   console.log([
     `On any device, open ${started.verificationUri} and enter the code:`,
     "",
@@ -4513,7 +4578,7 @@ function log(message) {
 }
 function git(cwd, args, env) {
   const safe = args[0] === "diff" ? ["diff", "--no-ext-diff", "--no-textconv", ...args.slice(1)] : args;
-  return import_node_child_process5.execFileSync("git", [...READ_FLAGS, ...safe], {
+  return import_node_child_process6.execFileSync("git", [...READ_FLAGS, ...safe], {
     cwd,
     env: { ...process.env, ...env },
     encoding: "utf8",
@@ -5105,7 +5170,7 @@ function refusal(root, env) {
   const file = changed.find(isSecretFile);
   if (file)
     return `${file} looks like a secrets file`;
-  const patch = import_node_child_process5.execFileSync("git", [
+  const patch = import_node_child_process6.execFileSync("git", [
     "diff",
     "--cached",
     "-U0",
@@ -5457,7 +5522,7 @@ async function main() {
     const file = import_node_path9.join(STATE_DIR, `input-${process.pid}-${Date.now()}.json`);
     import_node_fs6.writeFileSync(file, stdin, { mode: 384 });
     const flags = process.argv.slice(2).filter((a) => !ARGS.positional.includes(a));
-    import_node_child_process5.spawn(process.execPath, [SELF, ...flags, "worker", file], {
+    import_node_child_process6.spawn(process.execPath, [SELF, ...flags, "worker", file], {
       detached: true,
       stdio: "ignore"
     }).unref();
