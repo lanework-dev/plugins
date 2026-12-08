@@ -1413,10 +1413,12 @@ var OPENCODE_MODELS = [];
 var claudeList = CLAUDE_MODELS;
 var codexList = CODEX_MODELS;
 var opencodeList = OPENCODE_MODELS;
+var antigravityList = [];
 var everyModel = [
   ...claudeList,
   ...codexList,
-  ...opencodeList
+  ...opencodeList,
+  ...antigravityList
 ];
 var listeners = new Set;
 var TOOL_TEXT_MAX = 16 * 1024;
