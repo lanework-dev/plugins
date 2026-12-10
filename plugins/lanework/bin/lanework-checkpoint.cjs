@@ -56,7 +56,7 @@ var import_node_fs6 = require("node:fs");
 var import_node_os7 = require("node:os");
 var import_node_path9 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.7.0/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.8.0/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -481,7 +481,7 @@ var BOARD_TOOLS = [
   {
     name: "create_review",
     title: "Create a card",
-    description: "Open a new card on a board. Setting `category` also mints the card's permanent task id (BE-07 and so on), so pass it unless you mean to leave the card unfiled. Split a card into `streams` only when it touches two or more independent write areas (e.g. db + mcp + desktop); a 1–2 file card has none. Shared files (types, schema, contracts) go in a W0 stream the others depend on. At most 4 streams can run in one wave, no two streams that run together may own the same path, and every stream needs at least one verify item tagged with its key (`checklist[].stream`). Untagged verify items are the lead's: gate, build, e2e. Isolation defaults to worktree.",
+    description: "Open a new card on a board. Setting `category` also mints the card's permanent task id (BE-07 and so on), so pass it unless you mean to leave the card unfiled. Split a card into `streams` only when it touches two or more independent write areas (e.g. db + mcp + desktop); a 1–2 file card has none. Shared files (types, schema, contracts) go in a W0 stream the others depend on. At most 4 streams can run in one wave, no two streams that run together may own the same path, and every stream needs at least one verify item tagged with its key (`checklist[].stream`). Untagged verify items are the lead's: gate, build, e2e. Isolation defaults to worktree. Answers with the card in one line (including its minted taskId), not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -532,7 +532,7 @@ var BOARD_TOOLS = [
   {
     name: "update_review",
     title: "Update a card",
-    description: "Patch a card's title, body, priority, tags, assignees, category or streams. Omitted fields are left alone; `tags`, `assignees` and `streams` replace what is there (`streams: []` clears the plan). Streams are checked against the card's checklist: each one needs a verify item tagged with its key — tag them in the same call with `checklist_streams`, or one at a time with toggle_item's `stream`. Use set_status to move a card between lanes. Split a card into `streams` only when it touches two or more independent write areas (e.g. db + mcp + desktop); a 1–2 file card has none. Shared files (types, schema, contracts) go in a W0 stream the others depend on. At most 4 streams can run in one wave, no two streams that run together may own the same path, and every stream needs at least one verify item tagged with its key (`checklist[].stream`). Untagged verify items are the lead's: gate, build, e2e. Isolation defaults to worktree.",
+    description: "Patch a card's title, body, priority, tags, assignees, category or streams. Omitted fields are left alone; `tags`, `assignees` and `streams` replace what is there (`streams: []` clears the plan). Streams are checked against the card's checklist: each one needs a verify item tagged with its key — tag them in the same call with `checklist_streams`, or one at a time with toggle_item's `stream`. Use set_status to move a card between lanes. Split a card into `streams` only when it touches two or more independent write areas (e.g. db + mcp + desktop); a 1–2 file card has none. Shared files (types, schema, contracts) go in a W0 stream the others depend on. At most 4 streams can run in one wave, no two streams that run together may own the same path, and every stream needs at least one verify item tagged with its key (`checklist[].stream`). Untagged verify items are the lead's: gate, build, e2e. Isolation defaults to worktree. Answers with the card in one line, not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -561,7 +561,7 @@ var BOARD_TOOLS = [
   {
     name: "set_status",
     title: "Set a card's lane",
-    description: "Move a card to another lane — the board's status columns. Use list_boards then list_reviews to see the lane keys this board has. Finished, verified work goes to the review lane, not done. Review and done refuse a card while a verify item you ticked lacks passing `evidence` (toggle_item). Moving into review may return `retro` signals: propose lessons and ask the user before writing any.",
+    description: "Move a card to another lane — the board's status columns. Use list_boards then list_reviews to see the lane keys this board has. Finished, verified work goes to the review lane, not done. Review and done refuse a card while a verify item you ticked lacks passing `evidence` (toggle_item). Moving into review may return `retro` signals: propose lessons and ask the user before writing any. Answers with the card in one line (plus `retro` if any), not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -620,7 +620,7 @@ var BOARD_TOOLS = [
   {
     name: "review_card",
     title: "Record the user's review of a card",
-    description: "Write the user's review of a card's checklist in one call: every box they answered, with the tick it should end with. ONLY with picks the user just made (in the option picker, or said plainly in chat) — never tick a decision on your own judgement. Ticking one option of a pick-ONE group unticks the others; boxes not named are left as they are. Free text the user typed (\"Other\") goes in `note`. Returns `ready: true` once every decision is settled; it does not move the card.",
+    description: "Write the user's review of a card's checklist in one call: every box they answered, with the tick it should end with. ONLY with picks the user just made (in the option picker, or said plainly in chat) — never tick a decision on your own judgement. Ticking one option of a pick-ONE group unticks the others; boxes not named are left as they are. Free text the user typed (\"Other\") goes in `note`. Returns `ready: true` once every decision is settled; it does not move the card. Answers with `ready`/`open`/`next` and the card in one line, not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -929,7 +929,6 @@ var DETAIL_FIELDS = {
   favorite: bool,
   commentCount: num
 };
-var CARD_DETAIL = obj({ ...DETAIL_FIELDS, dispatch: nullable(DISPATCH) });
 var CARD_DETAIL_NO_DISPATCH = obj(DETAIL_FIELDS);
 var CHECKPOINT_FIELDS = {
   id: str,
@@ -957,6 +956,13 @@ var CARD_REF_FIELDS = {
   taskId: nullable(str),
   title: str
 };
+var CARD_ACK = obj({
+  ...CARD_REF_FIELDS,
+  columnKey: str,
+  revision: num,
+  done: num,
+  total: num
+});
 var BOARD_TOOL_OUTPUT_SHAPES = {
   list_boards: obj({
     repo: optional(str),
@@ -992,17 +998,11 @@ var BOARD_TOOL_OUTPUT_SHAPES = {
     })),
     dispatch: nullable(DISPATCH)
   }),
-  create_review: obj({ item: CARD_DETAIL }),
-  update_review: obj({ item: CARD_DETAIL }),
+  create_review: obj({ card: CARD_ACK }),
+  update_review: obj({ card: CARD_ACK }),
   toggle_item: obj({
     checklistItem: CHECKLIST_ITEM,
-    card: obj({
-      ...CARD_REF_FIELDS,
-      columnKey: str,
-      revision: num,
-      done: num,
-      total: num
-    }),
+    card: CARD_ACK,
     ready: bool,
     open: optional(list(str))
   }),
@@ -1010,10 +1010,10 @@ var BOARD_TOOL_OUTPUT_SHAPES = {
     ready: bool,
     next: optional(str),
     open: optional(list(str)),
-    item: CARD_DETAIL
+    card: CARD_ACK
   }),
   set_status: obj({
-    item: CARD_DETAIL,
+    card: CARD_ACK,
     retro: optional(obj({ signals: list(any), ask: str }))
   }),
   delete_review: obj({ archived: str, seq: nullable(num) }),
@@ -3505,6 +3505,15 @@ function openDecisions(checklist) {
 function ref(card) {
   return { id: card.id, taskId: card.taskId, title: card.title };
 }
+function cardAck(card) {
+  return {
+    ...ref(card),
+    columnKey: card.columnKey,
+    revision: card.revision,
+    done: card.checklistProgress.done,
+    total: card.checklistProgress.total
+  };
+}
 var RUNS = {
   list_boards(args, { store }) {
     const remote = str3(args.repo);
@@ -3627,7 +3636,7 @@ var RUNS = {
       tags: args.tags,
       type: str3(args.type)
     });
-    return { item };
+    return { card: cardAck(item) };
   },
   update_review(args, { store }) {
     const board = boardOf(store, args.board_id);
@@ -3655,7 +3664,7 @@ var RUNS = {
       streams,
       checklist
     }, { project: board.id, ifRevision: current.revision });
-    return { item };
+    return { card: cardAck(item) };
   },
   toggle_item(args, { store }) {
     const board = boardOf(store, args.board_id);
@@ -3675,13 +3684,7 @@ var RUNS = {
     const open = openDecisions(item.checklist);
     return {
       checklistItem: changed,
-      card: {
-        ...ref(item),
-        columnKey: item.columnKey,
-        revision: item.revision,
-        done: item.checklistProgress.done,
-        total: item.checklistProgress.total
-      },
+      card: cardAck(item),
       ready: open.length === 0,
       ...open.length === 0 ? {} : { open }
     };
@@ -3720,7 +3723,7 @@ var RUNS = {
     return {
       ready: open.length === 0,
       ...open.length === 0 ? { next: readyNext(board.config.columns, item.columnKey) } : { open },
-      item
+      card: cardAck(item)
     };
   },
   set_status(args, { store }) {
@@ -3728,7 +3731,7 @@ var RUNS = {
     const item = store.setStatus(String(args.card), String(args.status), {
       project: board.id
     });
-    return { item };
+    return { card: cardAck(item) };
   },
   delete_review(args, { store }) {
     const board = boardOf(store, args.board_id);
@@ -4931,9 +4934,21 @@ function opencodeTool(block) {
   };
 }
 function opencodeV2Messages(db, sessionId) {
-  const rows = db.prepare(`SELECT type, data FROM session_message
+  const rows = db.prepare(`SELECT id, type, data FROM session_message
         WHERE session_id = ? AND type IN ('user', 'assistant')
         ORDER BY seq`).all(sessionId);
+  const stored = new Map;
+  try {
+    const parts = db.prepare(`SELECT message_id AS message, data FROM session_part
+          WHERE session_id = ? ORDER BY message_id, ordinal`).all(sessionId);
+    for (const part of parts) {
+      if (typeof part.message !== "string")
+        continue;
+      const list = stored.get(part.message) ?? [];
+      list.push(parseData(part.data));
+      stored.set(part.message, list);
+    }
+  } catch {}
   const messages = [];
   for (const row of rows) {
     const data = parseData(row.data);
@@ -4947,7 +4962,8 @@ function opencodeV2Messages(db, sessionId) {
       texts: [],
       tools: []
     };
-    for (const raw of Array.isArray(data.content) ? data.content : []) {
+    const content = Array.isArray(data.content) && data.content.length ? data.content : (typeof row.id === "string" ? stored.get(row.id) : null) ?? [];
+    for (const raw of content) {
       const block = asObject(raw);
       if (block.type === "text" && typeof block.text === "string")
         message.texts.push(block.text);
