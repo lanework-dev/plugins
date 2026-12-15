@@ -56,7 +56,7 @@ var import_node_fs6 = require("node:fs");
 var import_node_os7 = require("node:os");
 var import_node_path9 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.7.0/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.8.0/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -481,7 +481,7 @@ var BOARD_TOOLS = [
   {
     name: "create_review",
     title: "Create a card",
-    description: "Open a new card on a board. Setting `category` also mints the card's permanent task id (BE-07 and so on), so pass it unless you mean to leave the card unfiled. Split a card into `streams` only when it touches two or more independent write areas (e.g. db + mcp + desktop); a 1–2 file card has none. Shared files (types, schema, contracts) go in a W0 stream the others depend on. At most 4 streams can run in one wave, no two streams that run together may own the same path, and every stream needs at least one verify item tagged with its key (`checklist[].stream`). Untagged verify items are the lead's: gate, build, e2e. Isolation defaults to worktree.",
+    description: "Open a new card on a board. Setting `category` also mints the card's permanent task id (BE-07 and so on), so pass it unless you mean to leave the card unfiled. Split a card into `streams` only when it touches two or more independent write areas (e.g. db + mcp + desktop); a 1–2 file card has none. Shared files (types, schema, contracts) go in a W0 stream the others depend on. At most 4 streams can run in one wave, no two streams that run together may own the same path, and every stream needs at least one verify item tagged with its key (`checklist[].stream`). Untagged verify items are the lead's: gate, build, e2e. Isolation defaults to worktree. Answers with the card in one line (including its minted taskId), not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -532,7 +532,7 @@ var BOARD_TOOLS = [
   {
     name: "update_review",
     title: "Update a card",
-    description: "Patch a card's title, body, priority, tags, assignees, category or streams. Omitted fields are left alone; `tags`, `assignees` and `streams` replace what is there (`streams: []` clears the plan). Streams are checked against the card's checklist: each one needs a verify item tagged with its key — tag them in the same call with `checklist_streams`, or one at a time with toggle_item's `stream`. Use set_status to move a card between lanes. Split a card into `streams` only when it touches two or more independent write areas (e.g. db + mcp + desktop); a 1–2 file card has none. Shared files (types, schema, contracts) go in a W0 stream the others depend on. At most 4 streams can run in one wave, no two streams that run together may own the same path, and every stream needs at least one verify item tagged with its key (`checklist[].stream`). Untagged verify items are the lead's: gate, build, e2e. Isolation defaults to worktree.",
+    description: "Patch a card's title, body, priority, tags, assignees, category or streams. Omitted fields are left alone; `tags`, `assignees` and `streams` replace what is there (`streams: []` clears the plan). Streams are checked against the card's checklist: each one needs a verify item tagged with its key — tag them in the same call with `checklist_streams`, or one at a time with toggle_item's `stream`. Use set_status to move a card between lanes. Split a card into `streams` only when it touches two or more independent write areas (e.g. db + mcp + desktop); a 1–2 file card has none. Shared files (types, schema, contracts) go in a W0 stream the others depend on. At most 4 streams can run in one wave, no two streams that run together may own the same path, and every stream needs at least one verify item tagged with its key (`checklist[].stream`). Untagged verify items are the lead's: gate, build, e2e. Isolation defaults to worktree. Answers with the card in one line, not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -561,7 +561,7 @@ var BOARD_TOOLS = [
   {
     name: "set_status",
     title: "Set a card's lane",
-    description: "Move a card to another lane — the board's status columns. Use list_boards then list_reviews to see the lane keys this board has. Finished, verified work goes to the review lane, not done. Review and done refuse a card while a verify item you ticked lacks passing `evidence` (toggle_item). Moving into review may return `retro` signals: propose lessons and ask the user before writing any.",
+    description: "Move a card to another lane — the board's status columns. Use list_boards then list_reviews to see the lane keys this board has. Finished, verified work goes to the review lane, not done. Review and done refuse a card while a verify item you ticked lacks passing `evidence` (toggle_item). Moving into review may return `retro` signals: propose lessons and ask the user before writing any. Answers with the card in one line (plus `retro` if any), not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -620,7 +620,7 @@ var BOARD_TOOLS = [
   {
     name: "review_card",
     title: "Record the user's review of a card",
-    description: "Write the user's review of a card's checklist in one call: every box they answered, with the tick it should end with. ONLY with picks the user just made (in the option picker, or said plainly in chat) — never tick a decision on your own judgement. Ticking one option of a pick-ONE group unticks the others; boxes not named are left as they are. Free text the user typed (\"Other\") goes in `note`. Returns `ready: true` once every decision is settled; it does not move the card.",
+    description: "Write the user's review of a card's checklist in one call: every box they answered, with the tick it should end with. ONLY with picks the user just made (in the option picker, or said plainly in chat) — never tick a decision on your own judgement. Ticking one option of a pick-ONE group unticks the others; boxes not named are left as they are. Free text the user typed (\"Other\") goes in `note`. Returns `ready: true` once every decision is settled; it does not move the card. Answers with `ready`/`open`/`next` and the card in one line, not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -929,7 +929,6 @@ var DETAIL_FIELDS = {
   favorite: bool,
   commentCount: num
 };
-var CARD_DETAIL = obj({ ...DETAIL_FIELDS, dispatch: nullable(DISPATCH) });
 var CARD_DETAIL_NO_DISPATCH = obj(DETAIL_FIELDS);
 var CHECKPOINT_FIELDS = {
   id: str,
@@ -957,6 +956,13 @@ var CARD_REF_FIELDS = {
   taskId: nullable(str),
   title: str
 };
+var CARD_ACK = obj({
+  ...CARD_REF_FIELDS,
+  columnKey: str,
+  revision: num,
+  done: num,
+  total: num
+});
 var BOARD_TOOL_OUTPUT_SHAPES = {
   list_boards: obj({
     repo: optional(str),
@@ -992,17 +998,11 @@ var BOARD_TOOL_OUTPUT_SHAPES = {
     })),
     dispatch: nullable(DISPATCH)
   }),
-  create_review: obj({ item: CARD_DETAIL }),
-  update_review: obj({ item: CARD_DETAIL }),
+  create_review: obj({ card: CARD_ACK }),
+  update_review: obj({ card: CARD_ACK }),
   toggle_item: obj({
     checklistItem: CHECKLIST_ITEM,
-    card: obj({
-      ...CARD_REF_FIELDS,
-      columnKey: str,
-      revision: num,
-      done: num,
-      total: num
-    }),
+    card: CARD_ACK,
     ready: bool,
     open: optional(list(str))
   }),
@@ -1010,10 +1010,10 @@ var BOARD_TOOL_OUTPUT_SHAPES = {
     ready: bool,
     next: optional(str),
     open: optional(list(str)),
-    item: CARD_DETAIL
+    card: CARD_ACK
   }),
   set_status: obj({
-    item: CARD_DETAIL,
+    card: CARD_ACK,
     retro: optional(obj({ signals: list(any), ask: str }))
   }),
   delete_review: obj({ archived: str, seq: nullable(num) }),
@@ -1444,7 +1444,9 @@ var ACRONYMS = new Set([
 var PREVIEW_HOSTS = new Set([
   "github.com",
   "www.github.com",
-  "gist.github.com"
+  "gist.github.com",
+  "x.com",
+  "claude.dev"
 ]);
 var WEB_SEARCH_TOOLS = new Set([
   "WebSearch",
@@ -2710,6 +2712,54 @@ function toCardDetail(row) {
   };
 }
 
+// apps/desktop/electron/local-store/db.ts
+class SqlStore {
+  path;
+  #db;
+  #depth = 0;
+  constructor(db, path) {
+    this.#db = db;
+    this.path = path;
+  }
+  get db() {
+    if (!this.#db)
+      throw this.closedError();
+    return this.#db;
+  }
+  close() {
+    this.#db?.close();
+    this.#db = null;
+  }
+  get(sql, ...params) {
+    return this.db.prepare(sql).get(...params);
+  }
+  all(sql, ...params) {
+    return this.db.prepare(sql).all(...params);
+  }
+  run(sql, ...params) {
+    return Number(this.db.prepare(sql).run(...params).changes);
+  }
+  write(fn) {
+    if (this.#depth > 0)
+      return fn();
+    const db = this.db;
+    db.exec("BEGIN IMMEDIATE");
+    this.#depth += 1;
+    try {
+      this.begin();
+      const result = fn();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    } finally {
+      this.#depth -= 1;
+    }
+  }
+  begin() {}
+}
+
 // apps/desktop/electron/local-store/store.ts
 var DATA_FILE_NAME = "data.sqlite";
 function localStorePath() {
@@ -2768,67 +2818,31 @@ function invalid2(message) {
   throw new LocalStoreError("invalid", message);
 }
 
-class LocalStore {
-  path;
-  #db;
-  #depth = 0;
+class LocalStore extends SqlStore {
   #seq = 0;
-  constructor(db, path) {
-    this.#db = db;
-    this.path = path;
+  closedError() {
+    return new LocalStoreError("closed", "local store is closed");
   }
-  get db() {
-    if (!this.#db)
-      throw new LocalStoreError("closed", "local store is closed");
-    return this.#db;
-  }
-  close() {
-    this.#db?.close();
-    this.#db = null;
-  }
-  #get(sql, ...params) {
-    return this.db.prepare(sql).get(...params);
-  }
-  #all(sql, ...params) {
-    return this.db.prepare(sql).all(...params);
-  }
-  #run(sql, ...params) {
-    return Number(this.db.prepare(sql).run(...params).changes);
-  }
-  #write(fn) {
-    if (this.#depth > 0)
-      return fn();
-    this.db.exec("BEGIN IMMEDIATE");
-    this.#depth += 1;
-    try {
-      const row = this.#get("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'change_seq' RETURNING value");
-      this.#seq = Number(row?.value ?? 0);
-      const result = fn();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    } finally {
-      this.#depth -= 1;
-    }
+  begin() {
+    const row = this.get("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'change_seq' RETURNING value");
+    this.#seq = Number(row?.value ?? 0);
   }
   transaction(fn) {
-    return this.#write(fn);
+    return this.write(fn);
   }
   dataVersion() {
-    const row = this.#get("SELECT value FROM meta WHERE key = 'change_seq'");
+    const row = this.get("SELECT value FROM meta WHERE key = 'change_seq'");
     return Number(row?.value ?? 0);
   }
   #now() {
     return new Date().toISOString();
   }
   listProjects(options = {}) {
-    const rows = this.#all(options.includeDeleted ? "SELECT * FROM projects ORDER BY created_at, id" : "SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY created_at, id");
+    const rows = this.all(options.includeDeleted ? "SELECT * FROM projects ORDER BY created_at, id" : "SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY created_at, id");
     return rows.map(toProject);
   }
   getProject(ref) {
-    const row = this.#get("SELECT * FROM projects WHERE (id = ? OR slug = ?) AND deleted_at IS NULL", ref, ref);
+    const row = this.get("SELECT * FROM projects WHERE (id = ? OR slug = ?) AND deleted_at IS NULL", ref, ref);
     return row ? toProject(row) : null;
   }
   #project(ref) {
@@ -2837,7 +2851,7 @@ class LocalStore {
   #uniqueSlug(base, except) {
     let slug = base;
     for (let n = 2;; n += 1) {
-      const clash = this.#get("SELECT id FROM projects WHERE slug = ? AND deleted_at IS NULL", slug);
+      const clash = this.get("SELECT id FROM projects WHERE slug = ? AND deleted_at IS NULL", slug);
       if (!clash || clash.id === except)
         return slug;
       slug = `${base}-${n}`;
@@ -2852,19 +2866,19 @@ class LocalStore {
       invalid2(`not a git remote: ${input.repo}`);
     const config = { ...defaultBoardConfig(), ...input.config };
     checkConfig(config);
-    return this.#write(() => {
+    return this.write(() => {
       const id = uuidv7();
       const now = this.#now();
       const slug = this.#uniqueSlug(slugify(input.slug || name));
       if (repo)
         this.#releaseRepo(repo, now);
-      this.#run(`INSERT INTO projects (id, slug, name, repo_url, config, task_heads, created_at, updated_at)
+      this.run(`INSERT INTO projects (id, slug, name, repo_url, config, task_heads, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, '{}', ?, ?)`, id, slug, name, repo, JSON.stringify(config), now, now);
       return this.#project(id);
     });
   }
   updateProject(ref, input, options = {}) {
-    return this.#write(() => {
+    return this.write(() => {
       const current = this.#project(ref);
       checkWritable(current, options.asMove, { moved: false });
       const name = input.name === undefined ? current.name : input.name.trim();
@@ -2879,38 +2893,38 @@ class LocalStore {
         if (input.avatar !== null && !avatar)
           invalid2("that avatar is not one");
       }
-      this.#run(`UPDATE projects SET name = ?, slug = ?, config = ?, avatar = ?, cloud_id = ?, synced_at = ?, updated_at = ?
+      this.run(`UPDATE projects SET name = ?, slug = ?, config = ?, avatar = ?, cloud_id = ?, synced_at = ?, updated_at = ?
          WHERE id = ?`, name, slug, JSON.stringify(config), avatar ? JSON.stringify(avatar) : null, input.cloudId === undefined ? current.cloudId : input.cloudId, input.syncedAt === undefined ? current.syncedAt : input.syncedAt, this.#now(), current.id);
       return this.#project(current.id);
     });
   }
   deleteProject(ref) {
-    this.#write(() => {
+    this.write(() => {
       const current = this.#project(ref);
       checkWritable(current, undefined, { moved: false });
       const now = this.#now();
-      this.#run("UPDATE projects SET deleted_at = ?, updated_at = ? WHERE id = ?", now, now, current.id);
+      this.run("UPDATE projects SET deleted_at = ?, updated_at = ? WHERE id = ?", now, now, current.id);
     });
   }
   #releaseRepo(repo, now) {
-    this.#run("UPDATE projects SET repo_url = NULL, updated_at = ? WHERE repo_url = ? AND deleted_at IS NULL", now, repo);
+    this.run("UPDATE projects SET repo_url = NULL, updated_at = ? WHERE repo_url = ? AND deleted_at IS NULL", now, repo);
   }
   linkRepo(ref, remote) {
     const repo = remote === null ? null : normalizeRepo(remote);
     if (remote !== null && !repo)
       invalid2(`not a git remote: ${remote}`);
-    return this.#write(() => {
+    return this.write(() => {
       const current = this.#project(ref);
       checkWritable(current, undefined, { moved: false });
       const now = this.#now();
       if (repo)
         this.#releaseRepo(repo, now);
-      this.#run("UPDATE projects SET repo_url = ?, updated_at = ? WHERE id = ?", repo, now, current.id);
+      this.run("UPDATE projects SET repo_url = ?, updated_at = ? WHERE id = ?", repo, now, current.id);
       return this.#project(current.id);
     });
   }
   lockForMove(ref, lock) {
-    return this.#write(() => {
+    return this.write(() => {
       const current = this.#project(ref);
       if (current.syncedAt)
         throw new LocalStoreError("locked", MOVED_MESSAGE);
@@ -2921,18 +2935,18 @@ class LocalStore {
         startedAt: current.moveLock?.startedAt || this.#now(),
         repo: lock.repo
       };
-      this.#run("UPDATE projects SET move_lock = ? WHERE id = ?", JSON.stringify(held), current.id);
+      this.run("UPDATE projects SET move_lock = ? WHERE id = ?", JSON.stringify(held), current.id);
       return held;
     });
   }
   releaseMoveLock(ref, id) {
-    return this.#write(() => {
+    return this.write(() => {
       const current = this.getProject(ref);
       if (!current?.moveLock)
         return false;
       if (id !== undefined && current.moveLock.id !== id)
         return false;
-      this.#run("UPDATE projects SET move_lock = NULL WHERE id = ?", current.id);
+      this.run("UPDATE projects SET move_lock = NULL WHERE id = ?", current.id);
       return true;
     });
   }
@@ -2940,7 +2954,7 @@ class LocalStore {
     const repo = normalizeRepo(remote);
     if (!repo)
       return [];
-    return this.#all("SELECT * FROM projects WHERE repo_url = ? AND deleted_at IS NULL ORDER BY created_at, id", repo).map(toProject);
+    return this.all("SELECT * FROM projects WHERE repo_url = ? AND deleted_at IS NULL ORDER BY created_at, id", repo).map(toProject);
   }
   boardSummaries(remote) {
     const list = remote === undefined ? this.listProjects() : this.findProjectsByRepo(remote);
@@ -2968,7 +2982,7 @@ class LocalStore {
     };
   }
   #taskIdTaken(projectId, taskId) {
-    return !!this.#get("SELECT 1 AS hit FROM project_issues WHERE project_id = ? AND task_id = ?", projectId, taskId);
+    return !!this.get("SELECT 1 AS hit FROM project_issues WHERE project_id = ? AND task_id = ?", projectId, taskId);
   }
   #setHead(project, category, seq) {
     const heads = { ...project.taskHeads };
@@ -2976,7 +2990,7 @@ class LocalStore {
       return;
     heads[category] = seq;
     project.taskHeads = heads;
-    this.#run("UPDATE projects SET task_heads = ? WHERE id = ?", JSON.stringify(heads), project.id);
+    this.run("UPDATE projects SET task_heads = ? WHERE id = ?", JSON.stringify(heads), project.id);
   }
   #mintTaskId(project, categoryKey) {
     const category = project.config.categories.find((entry) => entry.key === categoryKey);
@@ -2989,7 +3003,7 @@ class LocalStore {
     return { taskId: formatTaskId(category, seq), taskSeq: seq };
   }
   #lane(projectId, status, except) {
-    return this.#all(`SELECT * FROM project_issues WHERE project_id = ? AND status = ? AND deleted_at IS NULL AND id != ?
+    return this.all(`SELECT * FROM project_issues WHERE project_id = ? AND status = ? AND deleted_at IS NULL AND id != ?
        ORDER BY sort_key, id`, projectId, status, except ?? "");
   }
   #rankFor(projectId, status, placement, self) {
@@ -3020,13 +3034,13 @@ class LocalStore {
       if (high - from > 1)
         return rankString(Math.floor((from + high) / 2));
       lane.forEach((row, index) => {
-        this.#run("UPDATE project_issues SET sort_key = ?, change_seq = ? WHERE id = ?", rankString((index + 1) * RANK_STEP), this.#seq, row.id);
+        this.run("UPDATE project_issues SET sort_key = ?, change_seq = ? WHERE id = ?", rankString((index + 1) * RANK_STEP), this.#seq, row.id);
       });
     }
     return invalid2("could not place the card");
   }
   #row(id) {
-    return this.#get("SELECT * FROM project_issues WHERE id = ?", id);
+    return this.get("SELECT * FROM project_issues WHERE id = ?", id);
   }
   #resolve(ref, options = {}) {
     let row;
@@ -3036,7 +3050,7 @@ class LocalStore {
       if (!options.project)
         invalid2(`task id ${ref} needs a project`);
       const project = this.#project(options.project);
-      row = this.#get("SELECT * FROM project_issues WHERE project_id = ? AND task_id = ?", project.id, ref.toUpperCase());
+      row = this.get("SELECT * FROM project_issues WHERE project_id = ? AND task_id = ?", project.id, ref.toUpperCase());
     }
     if (!row || row.deleted_at && !options.includeDeleted)
       return notFound(`card ${ref}`);
@@ -3090,12 +3104,12 @@ class LocalStore {
       where.push("EXISTS (SELECT 1 FROM json_each(tags) WHERE json_each.value = ?)");
       params.push(query.tag.toLowerCase());
     }
-    return this.#all(`SELECT * FROM project_issues WHERE ${where.join(" AND ")} ORDER BY status, sort_key, id`, ...params).map(toCard);
+    return this.all(`SELECT * FROM project_issues WHERE ${where.join(" AND ")} ORDER BY status, sort_key, id`, ...params).map(toCard);
   }
   listChanges(projectRef, since) {
     const project = this.#project(projectRef);
     const head = this.dataVersion();
-    const items = this.#all("SELECT * FROM project_issues WHERE project_id = ? AND change_seq > ? ORDER BY change_seq, id", project.id, since).map(toCard);
+    const items = this.all("SELECT * FROM project_issues WHERE project_id = ? AND change_seq > ? ORDER BY change_seq, id", project.id, since).map(toCard);
     return { head, items };
   }
   #checkParent(projectId, parentId, self) {
@@ -3113,7 +3127,7 @@ class LocalStore {
     return parentId;
   }
   createWorkItem(projectRef, input, options = {}) {
-    return this.#write(() => {
+    return this.write(() => {
       const project = this.#project(projectRef);
       checkWritable(project, options.asMove);
       const { config } = project;
@@ -3150,7 +3164,7 @@ class LocalStore {
       }
       const id = uuidv7();
       const rank = this.#rankFor(project.id, status, input.placement);
-      this.#run(`INSERT INTO project_issues (id, project_id, parent_id, task_id, task_seq, category, type, title, body,
+      this.run(`INSERT INTO project_issues (id, project_id, parent_id, task_id, task_seq, category, type, title, body,
            status, priority, tags, checklist, streams, checkpoint, sort_key, revision, change_seq,
            created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?, ?, ?)`, id, project.id, parentId, taskId, taskSeq, category, type, title, input.body ?? "", status, priority, JSON.stringify(tags), JSON.stringify(checklist), JSON.stringify(streams), rank, this.#seq, restore?.createdAt ?? now, restore?.updatedAt ?? now);
@@ -3162,12 +3176,12 @@ class LocalStore {
       throw new LocalStoreError("conflict", `card is at revision ${row.revision}, not ${options.ifRevision}`);
   }
   #touch(id, sets, params) {
-    this.#run(`UPDATE project_issues SET ${[...sets, "revision = revision + 1", "change_seq = ?", "updated_at = ?"].join(", ")}
+    this.run(`UPDATE project_issues SET ${[...sets, "revision = revision + 1", "change_seq = ?", "updated_at = ?"].join(", ")}
        WHERE id = ?`, ...params, this.#seq, this.#now(), id);
     return toCardDetail(this.#row(id));
   }
   updateWorkItem(ref, input, options = {}) {
-    return this.#write(() => {
+    return this.write(() => {
       const row = this.#resolve(ref, options);
       const project = this.#project(row.project_id);
       checkWritable(project, options.asMove);
@@ -3218,7 +3232,7 @@ class LocalStore {
     });
   }
   deleteWorkItem(ref, options = {}) {
-    return this.#write(() => {
+    return this.write(() => {
       const row = this.#resolve(ref, options);
       checkWritable(this.#project(row.project_id), options.asMove);
       this.#checkRevision(row, options);
@@ -3226,7 +3240,7 @@ class LocalStore {
     });
   }
   restoreWorkItem(ref, options = {}) {
-    return this.#write(() => {
+    return this.write(() => {
       const row = this.#resolve(ref, { ...options, includeDeleted: true });
       checkWritable(this.#project(row.project_id), undefined);
       if (!row.deleted_at)
@@ -3236,7 +3250,7 @@ class LocalStore {
     });
   }
   setStatus(ref, columnKey, options = {}) {
-    return this.#write(() => {
+    return this.write(() => {
       const row = this.#resolve(ref, options);
       const project = this.#project(row.project_id);
       checkWritable(project, options.asMove);
@@ -3262,7 +3276,7 @@ class LocalStore {
     });
   }
   toggleChecklistItem(ref, key, patch, options = {}) {
-    return this.#write(() => {
+    return this.write(() => {
       const row = this.#resolve(ref, options);
       checkWritable(this.#project(row.project_id), options.asMove);
       this.#checkRevision(row, options);
@@ -3293,7 +3307,7 @@ class LocalStore {
   }
   addCheckpoint(ref, request, writer = {}) {
     const content = normalizeCheckpoint(request);
-    return this.#write(() => {
+    return this.write(() => {
       const row = this.#resolve(ref, { project: writer.project });
       const project = this.#project(row.project_id);
       checkWritable(project, undefined);
@@ -3312,7 +3326,7 @@ class LocalStore {
         checkpoint,
         ...parseJson(row.checkpoint, [])
       ]);
-      this.#run("UPDATE project_issues SET checkpoint = ?, change_seq = ? WHERE id = ?", JSON.stringify(list), this.#seq, row.id);
+      this.run("UPDATE project_issues SET checkpoint = ?, change_seq = ? WHERE id = ?", JSON.stringify(list), this.#seq, row.id);
       return checkpoint;
     });
   }
@@ -3355,6 +3369,188 @@ function openLocalStore(options = {}) {
   }
   return new LocalStore(db, path);
 }
+// apps/desktop/electron/mcp-shared/json-rpc.ts
+var PARSE_ERROR = -32700;
+var INVALID_REQUEST = -32600;
+var METHOD_NOT_FOUND = -32601;
+var INVALID_PARAMS = -32602;
+
+class RpcError extends Error {
+  code;
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+var LATEST_PROTOCOL_VERSION = "2025-06-18";
+var KNOWN_PROTOCOL_VERSIONS = [
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+  "2025-11-25"
+];
+function text(value, isError = false) {
+  return {
+    content: [{ type: "text", text: JSON.stringify(value) }],
+    ...isError ? { isError: true } : {}
+  };
+}
+function toolEntry(tool, destructiveHint) {
+  return {
+    name: tool.name,
+    description: tool.description,
+    inputSchema: toolInputSchema(tool),
+    annotations: {
+      readOnlyHint: tool.readOnly,
+      destructiveHint,
+      openWorldHint: false
+    }
+  };
+}
+
+class McpRpcSession {
+  handle(message) {
+    if (typeof message !== "object" || message === null || Array.isArray(message))
+      return this.#error(null, INVALID_REQUEST, "not a JSON-RPC request");
+    const { id, method, params } = message;
+    const isNotification = id === undefined;
+    if (typeof method !== "string")
+      return isNotification ? null : this.#error(id ?? null, INVALID_REQUEST, "missing method");
+    if (isNotification)
+      return null;
+    try {
+      const result = this.#dispatch(method, params);
+      if (result instanceof Promise)
+        return result.then((value) => ({ jsonrpc: "2.0", id, result: value }));
+      return { jsonrpc: "2.0", id, result };
+    } catch (error) {
+      if (error instanceof RpcError)
+        return this.#error(id, error.code, error.message);
+      throw error;
+    }
+  }
+  #error(id, code, message) {
+    return { jsonrpc: "2.0", id, error: { code, message } };
+  }
+  #dispatch(method, params) {
+    const args = params ?? {};
+    switch (method) {
+      case "initialize": {
+        const asked = typeof args.protocolVersion === "string" ? args.protocolVersion : "";
+        return {
+          protocolVersion: KNOWN_PROTOCOL_VERSIONS.includes(asked) ? asked : LATEST_PROTOCOL_VERSION,
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: this.serverInfo(),
+          instructions: this.instructions(args.clientInfo)
+        };
+      }
+      case "ping":
+        return {};
+      case "tools/list":
+        return { tools: this.toolList() };
+      case "tools/call":
+        return this.callTool(args);
+      case "resources/list":
+        return { resources: [] };
+      case "prompts/list":
+        return { prompts: [] };
+      default:
+        throw new RpcError(METHOD_NOT_FOUND, `unknown method ${method}`);
+    }
+  }
+}
+function handleLine(session, line) {
+  if (!line.trim())
+    return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return [
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: PARSE_ERROR, message: "parse error" }
+      })
+    ];
+  }
+  if (Array.isArray(parsed)) {
+    const pending = parsed.map((message) => session.handle(message));
+    const lines = (all) => {
+      const answers = all.filter((answer) => answer !== null);
+      return answers.length > 0 ? [JSON.stringify(answers)] : [];
+    };
+    return pending.some((answer) => answer instanceof Promise) ? Promise.all(pending).then(lines) : lines(pending);
+  }
+  const answer = session.handle(parsed);
+  if (answer instanceof Promise)
+    return answer.then((value) => [JSON.stringify(value)]);
+  return answer ? [JSON.stringify(answer)] : [];
+}
+function serveStdioMcp(options) {
+  const input = options.input ?? process.stdin;
+  const output = options.output ?? process.stdout;
+  return new Promise((resolve) => {
+    let buffer = "";
+    const flush = (final) => {
+      let index = buffer.indexOf(`
+`);
+      while (index !== -1) {
+        const line = buffer.slice(0, index).replace(/\r$/, "");
+        buffer = buffer.slice(index + 1);
+        respond(line);
+        index = buffer.indexOf(`
+`);
+      }
+      if (final && buffer.trim()) {
+        respond(buffer);
+        buffer = "";
+      }
+    };
+    const inFlight = new Set;
+    const report = (error) => {
+      process.stderr.write(`${options.logPrefix}: ${error instanceof Error ? error.stack : String(error)}
+`);
+    };
+    const write = (lines) => {
+      for (const out of lines)
+        output.write(`${out}
+`);
+    };
+    const respond = (line) => {
+      try {
+        const lines = handleLine(options.session, line);
+        if (!(lines instanceof Promise))
+          return write(lines);
+        const later = lines.then(write, report).finally(() => {
+          inFlight.delete(later);
+        });
+        inFlight.add(later);
+      } catch (error) {
+        report(error);
+      }
+    };
+    let done = false;
+    const finish = () => {
+      if (done)
+        return;
+      done = true;
+      flush(true);
+      Promise.allSettled([...inFlight]).then(() => {
+        options.onSettled?.();
+        resolve();
+      });
+    };
+    input.setEncoding?.("utf8");
+    input.on("data", (chunk) => {
+      buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      flush(false);
+    });
+    input.once("end", finish);
+    input.once("close", finish);
+  });
+}
+
 // apps/desktop/electron/mcp-local/schema.ts
 class InvalidParams extends Error {
   constructor(message) {
@@ -3505,6 +3701,15 @@ function openDecisions(checklist) {
 function ref(card) {
   return { id: card.id, taskId: card.taskId, title: card.title };
 }
+function cardAck(card) {
+  return {
+    ...ref(card),
+    columnKey: card.columnKey,
+    revision: card.revision,
+    done: card.checklistProgress.done,
+    total: card.checklistProgress.total
+  };
+}
 var RUNS = {
   list_boards(args, { store }) {
     const remote = str3(args.repo);
@@ -3627,7 +3832,7 @@ var RUNS = {
       tags: args.tags,
       type: str3(args.type)
     });
-    return { item };
+    return { card: cardAck(item) };
   },
   update_review(args, { store }) {
     const board = boardOf(store, args.board_id);
@@ -3655,7 +3860,7 @@ var RUNS = {
       streams,
       checklist
     }, { project: board.id, ifRevision: current.revision });
-    return { item };
+    return { card: cardAck(item) };
   },
   toggle_item(args, { store }) {
     const board = boardOf(store, args.board_id);
@@ -3675,13 +3880,7 @@ var RUNS = {
     const open = openDecisions(item.checklist);
     return {
       checklistItem: changed,
-      card: {
-        ...ref(item),
-        columnKey: item.columnKey,
-        revision: item.revision,
-        done: item.checklistProgress.done,
-        total: item.checklistProgress.total
-      },
+      card: cardAck(item),
       ready: open.length === 0,
       ...open.length === 0 ? {} : { open }
     };
@@ -3720,7 +3919,7 @@ var RUNS = {
     return {
       ready: open.length === 0,
       ...open.length === 0 ? { next: readyNext(board.config.columns, item.columnKey) } : { open },
-      item
+      card: cardAck(item)
     };
   },
   set_status(args, { store }) {
@@ -3728,7 +3927,7 @@ var RUNS = {
     const item = store.setStatus(String(args.card), String(args.status), {
       project: board.id
     });
-    return { item };
+    return { card: cardAck(item) };
   },
   delete_review(args, { store }) {
     const board = boardOf(store, args.board_id);
@@ -3813,22 +4012,11 @@ var TOOLS = BOARD_TOOLS.map((contract) => ({
 // apps/desktop/electron/mcp-local/server.ts
 var SERVER_NAME = "lanework";
 var SERVER_VERSION = "0.1.0";
-var LATEST_PROTOCOL_VERSION = "2025-06-18";
-var KNOWN_PROTOCOL_VERSIONS = [
-  "2024-11-05",
-  "2025-03-26",
-  "2025-06-18",
-  "2025-11-25"
-];
 var INSTRUCTIONS = BOARD_INSTRUCTIONS;
 function mcpRoleOf(value) {
   return value === MCP_ROLE_WORKER ? "worker" : "full";
 }
 var WORKER_TOOLS = ROLE_WORKER_TOOLS.flatMap((name) => TOOLS.filter((tool) => tool.name === name));
-var PARSE_ERROR = -32700;
-var INVALID_REQUEST = -32600;
-var METHOD_NOT_FOUND = -32601;
-var INVALID_PARAMS = -32602;
 function agentSlug(clientName) {
   const name = typeof clientName === "string" ? clientName.toLowerCase() : "";
   if (name.includes("codex"))
@@ -3841,86 +4029,29 @@ function agentSlug(clientName) {
 function toolsFor(role) {
   return role === "worker" ? WORKER_TOOLS : TOOLS;
 }
-function toolList(role) {
-  return toolsFor(role).map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: toolInputSchema(tool),
-    annotations: {
-      readOnlyHint: tool.readOnly,
-      destructiveHint: tool.name === "delete_review",
-      openWorldHint: false
-    }
-  }));
-}
-function text(value, isError = false) {
-  return {
-    content: [{ type: "text", text: JSON.stringify(value) }],
-    ...isError ? { isError: true } : {}
-  };
-}
 
-class LocalMcpSession {
+class LocalMcpSession extends McpRpcSession {
   store;
   role;
   #agent = "agent";
   #host = import_node_os4.hostname();
   constructor(store, role = "full") {
+    super();
     this.store = store;
     this.role = role;
   }
-  handle(message) {
-    if (typeof message !== "object" || message === null || Array.isArray(message))
-      return this.#error(null, INVALID_REQUEST, "not a JSON-RPC request");
-    const { id, method, params } = message;
-    const isNotification = id === undefined;
-    if (typeof method !== "string")
-      return isNotification ? null : this.#error(id ?? null, INVALID_REQUEST, "missing method");
-    if (isNotification)
-      return null;
-    try {
-      const result = this.#dispatch(method, params);
-      if (result instanceof Promise)
-        return result.then((value) => ({ jsonrpc: "2.0", id, result: value }));
-      return { jsonrpc: "2.0", id, result };
-    } catch (error) {
-      if (error instanceof RpcError)
-        return this.#error(id, error.code, error.message);
-      throw error;
-    }
+  serverInfo() {
+    return { name: SERVER_NAME, version: SERVER_VERSION };
   }
-  #error(id, code, message) {
-    return { jsonrpc: "2.0", id, error: { code, message } };
+  instructions(clientInfo) {
+    const client = clientInfo;
+    this.#agent = agentSlug(client?.name);
+    return this.role === "worker" ? ROLE_WORKER_INSTRUCTIONS : INSTRUCTIONS;
   }
-  #dispatch(method, params) {
-    const args = params ?? {};
-    switch (method) {
-      case "initialize": {
-        const asked = typeof args.protocolVersion === "string" ? args.protocolVersion : "";
-        const client = args.clientInfo;
-        this.#agent = agentSlug(client?.name);
-        return {
-          protocolVersion: KNOWN_PROTOCOL_VERSIONS.includes(asked) ? asked : LATEST_PROTOCOL_VERSION,
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-          instructions: this.role === "worker" ? ROLE_WORKER_INSTRUCTIONS : INSTRUCTIONS
-        };
-      }
-      case "ping":
-        return {};
-      case "tools/list":
-        return { tools: toolList(this.role) };
-      case "tools/call":
-        return this.#call(args);
-      case "resources/list":
-        return { resources: [] };
-      case "prompts/list":
-        return { prompts: [] };
-      default:
-        throw new RpcError(METHOD_NOT_FOUND, `unknown method ${method}`);
-    }
+  toolList() {
+    return toolsFor(this.role).map((tool) => toolEntry(tool, tool.name === "delete_review"));
   }
-  #call(params) {
+  callTool(params) {
     const tool = toolsFor(this.role).find((entry) => entry.name === params.name);
     if (!tool)
       throw new RpcError(INVALID_PARAMS, `unknown tool ${String(params.name)}`);
@@ -3949,108 +4080,17 @@ class LocalMcpSession {
     }
   }
 }
-
-class RpcError extends Error {
-  code;
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
-function handleLine(session, line) {
-  if (!line.trim())
-    return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return [
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: PARSE_ERROR, message: "parse error" }
-      })
-    ];
-  }
-  if (Array.isArray(parsed)) {
-    const pending = parsed.map((message) => session.handle(message));
-    const lines = (all) => {
-      const answers = all.filter((answer) => answer !== null);
-      return answers.length > 0 ? [JSON.stringify(answers)] : [];
-    };
-    return pending.some((answer) => answer instanceof Promise) ? Promise.all(pending).then(lines) : lines(pending);
-  }
-  const answer = session.handle(parsed);
-  if (answer instanceof Promise)
-    return answer.then((value) => [JSON.stringify(value)]);
-  return answer ? [JSON.stringify(answer)] : [];
-}
-function runLocalMcpServer(options = {}) {
-  const input = options.input ?? process.stdin;
-  const output = options.output ?? process.stdout;
-  return new Promise((resolve) => {
-    const store = openLocalStore({
-      path: options.path,
-      busyTimeoutMs: options.busyTimeoutMs
-    });
-    const session = new LocalMcpSession(store, options.role ?? mcpRoleOf(process.env[MCP_ROLE_ENV]));
-    let buffer = "";
-    const flush = (final) => {
-      let index = buffer.indexOf(`
-`);
-      while (index !== -1) {
-        const line = buffer.slice(0, index).replace(/\r$/, "");
-        buffer = buffer.slice(index + 1);
-        respond(line);
-        index = buffer.indexOf(`
-`);
-      }
-      if (final && buffer.trim()) {
-        respond(buffer);
-        buffer = "";
-      }
-    };
-    const inFlight = new Set;
-    const report = (error) => {
-      process.stderr.write(`lanework mcp: ${error instanceof Error ? error.stack : String(error)}
-`);
-    };
-    const write = (lines) => {
-      for (const out of lines)
-        output.write(`${out}
-`);
-    };
-    const respond = (line) => {
-      try {
-        const lines = handleLine(session, line);
-        if (!(lines instanceof Promise))
-          return write(lines);
-        const later = lines.then(write, report).finally(() => {
-          inFlight.delete(later);
-        });
-        inFlight.add(later);
-      } catch (error) {
-        report(error);
-      }
-    };
-    let done = false;
-    const finish = () => {
-      if (done)
-        return;
-      done = true;
-      flush(true);
-      Promise.allSettled([...inFlight]).then(() => {
-        store.close();
-        resolve();
-      });
-    };
-    input.setEncoding?.("utf8");
-    input.on("data", (chunk) => {
-      buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      flush(false);
-    });
-    input.once("end", finish);
-    input.once("close", finish);
+async function runLocalMcpServer(options = {}) {
+  const store = openLocalStore({
+    path: options.path,
+    busyTimeoutMs: options.busyTimeoutMs
+  });
+  return serveStdioMcp({
+    session: new LocalMcpSession(store, options.role ?? mcpRoleOf(process.env[MCP_ROLE_ENV])),
+    logPrefix: "lanework mcp",
+    onSettled: () => store.close(),
+    input: options.input,
+    output: options.output
   });
 }
 // apps/desktop/electron/hook/credential.ts
@@ -4931,9 +4971,21 @@ function opencodeTool(block) {
   };
 }
 function opencodeV2Messages(db, sessionId) {
-  const rows = db.prepare(`SELECT type, data FROM session_message
+  const rows = db.prepare(`SELECT id, type, data FROM session_message
         WHERE session_id = ? AND type IN ('user', 'assistant')
         ORDER BY seq`).all(sessionId);
+  const stored = new Map;
+  try {
+    const parts = db.prepare(`SELECT message_id AS message, data FROM session_part
+          WHERE session_id = ? ORDER BY message_id, ordinal`).all(sessionId);
+    for (const part of parts) {
+      if (typeof part.message !== "string")
+        continue;
+      const list = stored.get(part.message) ?? [];
+      list.push(parseData(part.data));
+      stored.set(part.message, list);
+    }
+  } catch {}
   const messages = [];
   for (const row of rows) {
     const data = parseData(row.data);
@@ -4947,7 +4999,8 @@ function opencodeV2Messages(db, sessionId) {
       texts: [],
       tools: []
     };
-    for (const raw of Array.isArray(data.content) ? data.content : []) {
+    const content = Array.isArray(data.content) && data.content.length ? data.content : (typeof row.id === "string" ? stored.get(row.id) : null) ?? [];
+    for (const raw of content) {
       const block = asObject(raw);
       if (block.type === "text" && typeof block.text === "string")
         message.texts.push(block.text);
