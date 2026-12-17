@@ -56,7 +56,7 @@ var import_node_fs6 = require("node:fs");
 var import_node_os7 = require("node:os");
 var import_node_path9 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.8.0/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.10.2/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -207,6 +207,14 @@ function parseProjectAvatar(value) {
 var WORK_ITEM_TYPES = ["epic", "issue", "task"];
 var PRIORITIES = ["low", "medium", "high"];
 var CHECKLIST_SECTIONS = ["decisions", "verify"];
+var COLUMN_ROLES = [
+  "intake",
+  "start",
+  "active",
+  "review",
+  "done",
+  "archive"
+];
 var STREAM_ROLES = ["research", "implement", "test"];
 var STREAM_ISOLATIONS = ["worktree", "shared"];
 var CHECKPOINTS_KEPT = 5;
@@ -287,6 +295,878 @@ function withQuery(path, query) {
   const text = query === undefined ? "" : String(query);
   return text ? `${path}?${text}` : path;
 }
+function str(max, opts = {}) {
+  return {
+    node: {
+      kind: "string",
+      min: opts.min ?? 0,
+      max,
+      ...opts.pattern ? { pattern: opts.pattern.source } : {}
+    }
+  };
+}
+function oneOf(values) {
+  return {
+    node: {
+      kind: "string",
+      min: 1,
+      max: Math.max(...values.map((v) => v.length)),
+      values
+    }
+  };
+}
+function int(min, max) {
+  return { node: { kind: "int", min, max } };
+}
+function bool() {
+  return { node: { kind: "boolean" } };
+}
+function lit(value) {
+  return { node: { kind: "const", value } };
+}
+function nullable(inner) {
+  return { node: { kind: "nullable", inner: inner.node } };
+}
+function opt(inner) {
+  return { node: inner.node, optional: true };
+}
+function list(item, max, min = 0) {
+  return { node: { kind: "list", item: item.node, min, max } };
+}
+function record(value, max, keyMax) {
+  return { node: { kind: "record", value: value.node, keyMax, max } };
+}
+function obj(fields) {
+  const nodes = {};
+  const optional = [];
+  for (const [name, field] of Object.entries(fields)) {
+    nodes[name] = field.node;
+    if (field.optional)
+      optional.push(name);
+  }
+  return { node: { kind: "object", fields: nodes, optional } };
+}
+function union(key, variants) {
+  const nodes = {};
+  for (const [name, variant] of Object.entries(variants))
+    nodes[name] = variant.node;
+  return { node: { kind: "union", key, variants: nodes } };
+}
+function alt(...variants) {
+  return { node: { kind: "alt", variants: variants.map((v) => v.node) } };
+}
+function json() {
+  return { node: { kind: "json" } };
+}
+function isPlain(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function chars(text) {
+  let count = 0;
+  for (const _ of text)
+    count++;
+  return count;
+}
+function problemsOf(node, value, at) {
+  switch (node.kind) {
+    case "string": {
+      if (typeof value !== "string")
+        return [`${at}: not a string`];
+      const n = value.length > node.max ? chars(value) : value.length;
+      if (n > node.max)
+        return [`${at}: longer than ${node.max}`];
+      if (value.length < node.min)
+        return [`${at}: shorter than ${node.min}`];
+      if (node.values && !node.values.includes(value))
+        return [`${at}: not one of ${node.values.join(", ")}`];
+      if (node.pattern && !new RegExp(node.pattern).test(value))
+        return [`${at}: does not match ${node.pattern}`];
+      return [];
+    }
+    case "int":
+      if (typeof value !== "number" || !Number.isSafeInteger(value))
+        return [`${at}: not an integer`];
+      if (value < node.min || value > node.max)
+        return [`${at}: outside ${node.min} to ${node.max}`];
+      return [];
+    case "boolean":
+      return typeof value === "boolean" ? [] : [`${at}: not a boolean`];
+    case "const":
+      return value === node.value ? [] : [`${at}: not ${String(node.value)}`];
+    case "nullable":
+      return value === null ? [] : problemsOf(node.inner, value, at);
+    case "list": {
+      if (!Array.isArray(value))
+        return [`${at}: not a list`];
+      if (value.length > node.max)
+        return [`${at}: more than ${node.max}`];
+      if (value.length < node.min)
+        return [`${at}: fewer than ${node.min}`];
+      return value.flatMap((item, i) => problemsOf(node.item, item, `${at}[${i}]`));
+    }
+    case "record": {
+      if (!isPlain(value))
+        return [`${at}: not an object`];
+      const keys = Object.keys(value);
+      if (keys.length > node.max)
+        return [`${at}: more than ${node.max} keys`];
+      return keys.flatMap((key) => [
+        ...chars(key) > node.keyMax || key === "" ? [`${at}: a key is empty or longer than ${node.keyMax}`] : [],
+        ...problemsOf(node.value, value[key], `${at}.${key}`)
+      ]);
+    }
+    case "object": {
+      if (!isPlain(value))
+        return [`${at}: not an object`];
+      const out = [];
+      for (const key of Object.keys(value))
+        if (!(key in node.fields) || !Object.hasOwn(node.fields, key))
+          out.push(`${at}.${key}: not allowed`);
+      for (const [key, field] of Object.entries(node.fields)) {
+        if (!Object.hasOwn(value, key)) {
+          if (!node.optional.includes(key))
+            out.push(`${at}.${key}: missing`);
+          continue;
+        }
+        out.push(...problemsOf(field, value[key], `${at}.${key}`));
+      }
+      return out;
+    }
+    case "union": {
+      if (!isPlain(value))
+        return [`${at}: not an object`];
+      const tag = value[node.key];
+      const variant = typeof tag === "string" && Object.hasOwn(node.variants, tag) ? node.variants[tag] : undefined;
+      if (!variant)
+        return [
+          `${at}.${node.key}: not one of ${Object.keys(node.variants).join(", ")}`
+        ];
+      return problemsOf(variant, value, at);
+    }
+    case "alt": {
+      let best = null;
+      for (const variant of node.variants) {
+        const found = problemsOf(variant, value, at);
+        if (found.length === 0)
+          return [];
+        if (!best || found.length < best.length)
+          best = found;
+      }
+      return best ?? [`${at}: no variant`];
+    }
+    case "json":
+      return isPlain(value) ? [] : [`${at}: not an object`];
+  }
+}
+function guard(shape) {
+  return (value) => problemsOf(shape.node, value, "$").length === 0;
+}
+function schemaOf(node) {
+  switch (node.kind) {
+    case "string":
+      return {
+        type: "string",
+        ...node.values ? { enum: [...node.values] } : {},
+        ...node.min > 0 ? { minLength: node.min } : {},
+        maxLength: node.max,
+        ...node.pattern ? { pattern: node.pattern } : {}
+      };
+    case "int":
+      return { type: "integer", minimum: node.min, maximum: node.max };
+    case "boolean":
+      return { type: "boolean" };
+    case "const":
+      return { const: node.value };
+    case "nullable":
+      return { anyOf: [schemaOf(node.inner), { type: "null" }] };
+    case "list":
+      return {
+        type: "array",
+        items: schemaOf(node.item),
+        ...node.min > 0 ? { minItems: node.min } : {},
+        maxItems: node.max
+      };
+    case "record":
+      return {
+        type: "object",
+        propertyNames: { minLength: 1, maxLength: node.keyMax },
+        additionalProperties: schemaOf(node.value),
+        maxProperties: node.max
+      };
+    case "object": {
+      const properties = {};
+      for (const [name, field] of Object.entries(node.fields))
+        properties[name] = schemaOf(field);
+      const required = Object.keys(node.fields).filter((name) => !node.optional.includes(name));
+      return {
+        type: "object",
+        properties,
+        ...required.length ? { required } : {},
+        additionalProperties: false
+      };
+    }
+    case "union":
+      return { oneOf: Object.values(node.variants).map(schemaOf) };
+    case "alt":
+      return { oneOf: node.variants.map(schemaOf) };
+    case "json":
+      return { type: "object" };
+  }
+}
+function jsonSchemaOf(shape, title) {
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title,
+    ...schemaOf(shape.node)
+  };
+}
+var MOBILE_LIMITS = {
+  requestBytes: 64 * 1024,
+  frameBytes: 1024 * 1024,
+  subscriptions: 8,
+  snapshotTurns: 200,
+  turnTextChars: 32 * 1024,
+  boardCards: 50,
+  devices: 5,
+  answers: 8,
+  answerChars: 2000,
+  summaryChars: 300,
+  previewChars: 2000,
+  deviceNameChars: 60
+};
+var idShape = str(200, { min: 1 });
+var UUID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+var uuidShape = str(36, { min: 36, pattern: UUID });
+var clientIdShape = uuidShape;
+var isoShape = str(32, {
+  min: 20,
+  pattern: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/
+});
+function b64url(length) {
+  return str(length, {
+    min: length,
+    pattern: new RegExp(`^[A-Za-z0-9_-]{${length}}$`)
+  });
+}
+var randomIdShape = b64url(22);
+var nameShape = str(64, {
+  min: 1,
+  pattern: /^[a-z][a-z0-9._-]*$/
+});
+var countShape = int(0, 1e6);
+var epochSecondsShape = int(0, 99999999999);
+var epochIdShape = str(32, {
+  min: 8,
+  pattern: /^[A-Za-z0-9_-]+$/
+});
+var laneViewShape = obj({
+  key: str(80, { min: 1 }),
+  name: str(80, { min: 1 }),
+  role: nullable(oneOf(COLUMN_ROLES)),
+  count: countShape
+});
+var isLaneView = guard(laneViewShape);
+var cardViewFields = {
+  id: idShape,
+  taskId: nullable(str(40)),
+  title: str(300),
+  lane: str(80, { min: 1 }),
+  category: nullable(str(80)),
+  priority: nullable(oneOf(PRIORITIES)),
+  progress: obj({ done: countShape, total: countShape }),
+  updatedAt: nullable(isoShape)
+};
+var cardViewShape = obj(cardViewFields);
+var isCardView = guard(cardViewShape);
+var boardViewShape = obj({
+  project: idShape,
+  lanes: list(laneViewShape, 30),
+  cards: list(cardViewShape, MOBILE_LIMITS.boardCards),
+  nextCursor: nullable(str(200))
+});
+var isBoardView = guard(boardViewShape);
+var cardDetailViewShape = obj({
+  ...cardViewFields,
+  body: str(16 * 1024),
+  checklist: list(obj({
+    section: oneOf(CHECKLIST_SECTIONS),
+    text: str(500),
+    checked: bool()
+  }), 200),
+  latestCheckpoint: nullable(obj({ at: isoShape, text: str(2000) }))
+});
+var isCardDetailView = guard(cardDetailViewShape);
+var SCOPES = [
+  "sessions:read",
+  "sessions:write",
+  "permissions:answer",
+  "assistant:chat",
+  "board:read"
+];
+var scopeShape = oneOf(SCOPES);
+var deviceKeyShape = obj({
+  kty: lit("EC"),
+  crv: lit("P-256"),
+  x: b64url(43),
+  y: b64url(43)
+});
+var isDeviceKey = guard(deviceKeyShape);
+var deviceIdShape = randomIdShape;
+var deviceViewShape = obj({
+  id: deviceIdShape,
+  name: str(MOBILE_LIMITS.deviceNameChars, { min: 1 }),
+  scopes: list(scopeShape, SCOPES.length),
+  projects: list(idShape, 200),
+  createdAt: isoShape,
+  lastSeenAt: nullable(isoShape)
+});
+var isDeviceView = guard(deviceViewShape);
+var questionViewShape = obj({
+  question: str(MOBILE_LIMITS.answerChars, { min: 1 }),
+  header: str(100),
+  options: list(obj({ label: str(200), description: str(500) }), 20),
+  multiSelect: bool()
+});
+var isQuestionView = guard(questionViewShape);
+var gitAddPreviewShape = obj({
+  all: bool(),
+  files: list(obj({
+    path: str(500),
+    state: oneOf(["modified", "new", "binary", "none"]),
+    additions: countShape,
+    deletions: countShape
+  }), 50),
+  more: countShape
+});
+var permissionCardViewShape = obj({
+  requestId: idShape,
+  project: idShape,
+  conversation: idShape,
+  tool: str(80, { min: 1 }),
+  preview: str(MOBILE_LIMITS.previewChars),
+  truncated: bool(),
+  gitAdd: opt(list(gitAddPreviewShape, 8)),
+  questions: nullable(list(questionViewShape, MOBILE_LIMITS.answers)),
+  askedAt: isoShape,
+  managed: bool()
+});
+var isPermissionCardView = guard(permissionCardViewShape);
+var PERMISSION_DECISIONS = ["allow_once", "deny"];
+var permissionAnswerRequestShape = obj({
+  clientId: clientIdShape,
+  project: idShape,
+  conversation: idShape,
+  requestId: idShape,
+  decision: oneOf(PERMISSION_DECISIONS),
+  message: opt(str(1000)),
+  answers: opt(record(str(MOBILE_LIMITS.answerChars), MOBILE_LIMITS.answers, MOBILE_LIMITS.answerChars))
+});
+var isPermissionAnswerRequest = guard(permissionAnswerRequestShape);
+var SESSION_STATUSES = [
+  "working",
+  "waiting",
+  "idle",
+  "failed",
+  "terminal"
+];
+var sessionStatusShape = oneOf(SESSION_STATUSES);
+var projectItemShape = obj({
+  id: idShape,
+  name: str(120, { min: 1 }),
+  waitingCount: countShape
+});
+var isProjectItem = guard(projectItemShape);
+var sessionItemShape = obj({
+  conversation: idShape,
+  project: idShape,
+  title: str(200),
+  agent: str(32, { min: 1 }),
+  model: str(80),
+  status: sessionStatusShape,
+  updatedAt: isoShape,
+  managed: bool(),
+  waitingCount: countShape
+});
+var isSessionItem = guard(sessionItemShape);
+var ENGINE_STATES = [
+  "idle",
+  "starting",
+  "running",
+  "terminal",
+  "error"
+];
+var engineStateViewShape = obj({
+  state: oneOf(ENGINE_STATES),
+  queued: int(0, 1000),
+  paused: bool()
+});
+var isEngineStateView = guard(engineStateViewShape);
+var turnViewShape = obj({
+  id: idShape,
+  role: oneOf(["user", "assistant"]),
+  text: str(MOBILE_LIMITS.turnTextChars),
+  truncated: bool(),
+  tools: list(obj({ tool: str(80), summary: str(300) }), 100),
+  at: nullable(isoShape)
+});
+var isTurnView = guard(turnViewShape);
+var transcriptSnapshotShape = obj({
+  epoch: epochIdShape,
+  seq: int(0, Number.MAX_SAFE_INTEGER),
+  turns: list(turnViewShape, MOBILE_LIMITS.snapshotTurns),
+  windowStart: int(0, 1e7),
+  earlier: bool(),
+  engine: engineStateViewShape,
+  cards: list(permissionCardViewShape, MOBILE_LIMITS.answers)
+});
+var isTranscriptSnapshot = guard(transcriptSnapshotShape);
+var transcriptEventShape = union("kind", {
+  turn: obj({ kind: lit("turn"), turn: turnViewShape }),
+  delta: obj({
+    kind: lit("delta"),
+    text: str(MOBILE_LIMITS.turnTextChars, { min: 1 })
+  }),
+  state: obj({ kind: lit("state"), engine: engineStateViewShape }),
+  moved: obj({ kind: lit("moved") })
+});
+var isTranscriptEvent = guard(transcriptEventShape);
+var sequencedEventShape = obj({
+  seq: int(1, Number.MAX_SAFE_INTEGER),
+  event: transcriptEventShape
+});
+var CLOSING_REASONS = [
+  "shutdown",
+  "restart",
+  "address_changed",
+  "revoked",
+  "kill_switch",
+  "reauth",
+  "replaced"
+];
+var permissionEventShape = obj({
+  card: permissionCardViewShape
+});
+var permissionDoneEventShape = obj({
+  project: idShape,
+  conversation: idShape,
+  requestId: idShape
+});
+var needsEventShape = obj({
+  count: int(0, 1e6)
+});
+var endpointChangedEventShape = obj({
+  port: int(1, 65535)
+});
+var closingEventShape = obj({
+  reason: oneOf(CLOSING_REASONS)
+});
+var isPermissionEvent = guard(permissionEventShape);
+var isPermissionDoneEvent = guard(permissionDoneEventShape);
+var isNeedsEvent = guard(needsEventShape);
+var isEndpointChangedEvent = guard(endpointChangedEventShape);
+var isClosingEvent = guard(closingEventShape);
+var assistantMessageShape = turnViewShape;
+var isAssistantMessage = guard(assistantMessageShape);
+var needsItemShape = union("kind", {
+  permission: obj({ kind: lit("permission"), card: permissionCardViewShape }),
+  session_waiting: obj({
+    kind: lit("session_waiting"),
+    project: idShape,
+    conversation: idShape,
+    title: str(200),
+    since: isoShape
+  })
+});
+var isNeedsItem = guard(needsItemShape);
+var ERROR_CODES = [
+  "unauthorized",
+  "forbidden_scope",
+  "rate_limited",
+  "gone",
+  "managed",
+  "worker",
+  "terminal",
+  "not_ready",
+  "invalid",
+  "unsupported_capability",
+  "unsupported_method",
+  "revoked",
+  "too_large",
+  "internal"
+];
+var errorBodyShape = obj({
+  code: oneOf(ERROR_CODES),
+  message: str(200),
+  retryable: bool()
+});
+var isErrorBody = guard(errorBodyShape);
+var frameIdShape = str(64, { min: 1, pattern: /^[A-Za-z0-9_-]+$/ });
+var subscriptionIdShape = str(64, {
+  min: 1,
+  pattern: /^[A-Za-z0-9_-]+$/
+});
+var compactJwsShape = str(2048, {
+  min: 5,
+  pattern: /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+});
+var mobileEnvelopeShape = union("type", {
+  request: obj({
+    type: lit("request"),
+    id: frameIdShape,
+    method: nameShape,
+    params: json(),
+    proof: opt(compactJwsShape)
+  }),
+  response: alt(obj({
+    type: lit("response"),
+    id: frameIdShape,
+    ok: lit(true),
+    result: json()
+  }), obj({
+    type: lit("response"),
+    id: frameIdShape,
+    ok: lit(false),
+    error: errorBodyShape
+  })),
+  event: obj({
+    type: lit("event"),
+    event: nameShape,
+    sub: opt(subscriptionIdShape),
+    seq: opt(int(1, Number.MAX_SAFE_INTEGER)),
+    data: json()
+  })
+});
+var isMobileEnvelope = guard(mobileEnvelopeShape);
+var capabilityListShape = list(nameShape, 64);
+var clientInfoShape = obj({
+  app: str(40, { min: 1 }),
+  build: str(40, { min: 1 }),
+  platform: str(20, { min: 1 })
+});
+var helloShape = obj({
+  clientId: clientIdShape,
+  client: clientInfoShape,
+  protocol: int(1, 1000),
+  capabilities: capabilityListShape
+});
+var isHello = guard(helloShape);
+var helloLimitsShape = obj({
+  requestBytes: int(1, 1 << 30),
+  frameBytes: int(1, 1 << 30),
+  subscriptions: int(1, 1000),
+  snapshotTurns: int(1, 1e5),
+  turnTextChars: int(1, 1e7),
+  boardCards: int(1, 1e4)
+});
+var desktopInfoShape = obj({
+  id: randomIdShape,
+  name: str(80, { min: 1 }),
+  version: str(40, { min: 1 })
+});
+var helloResultShape = obj({
+  protocol: int(1, 1000),
+  epoch: epochIdShape,
+  serverTime: isoShape,
+  desktop: desktopInfoShape,
+  capabilities: capabilityListShape,
+  device: deviceViewShape,
+  limits: helloLimitsShape
+});
+var isHelloResult = guard(helloResultShape);
+var publicHelloShape = obj({
+  protocol: int(1, 1000),
+  capabilities: capabilityListShape,
+  desktopId: randomIdShape,
+  pairingOpen: bool(),
+  nonce: str(43, { min: 43, pattern: /^[A-Za-z0-9_-]{43}$/ })
+});
+var isPublicHello = guard(publicHelloShape);
+var pingResultShape = obj({ serverTime: isoShape });
+var keyOnlyShape = obj({ clientId: clientIdShape });
+var emptyResultShape = obj({});
+var cursorShape = str(200, { min: 1 });
+var MOBILE_METHODS = {
+  hello: {
+    scope: null,
+    capability: "core",
+    proof: false,
+    params: helloShape,
+    result: helloResultShape
+  },
+  ping: {
+    scope: null,
+    capability: "core",
+    proof: false,
+    params: keyOnlyShape,
+    result: pingResultShape
+  },
+  "projects.list": {
+    scope: "sessions:read",
+    capability: "sessions.read",
+    proof: false,
+    params: keyOnlyShape,
+    result: obj({ projects: list(projectItemShape, 200) })
+  },
+  "sessions.list": {
+    scope: "sessions:read",
+    capability: "sessions.read",
+    proof: false,
+    params: obj({
+      clientId: clientIdShape,
+      project: idShape,
+      cursor: opt(cursorShape)
+    }),
+    result: obj({
+      items: list(sessionItemShape, 100),
+      nextCursor: nullable(cursorShape)
+    })
+  },
+  "sessions.subscribe": {
+    scope: "sessions:read",
+    capability: "sessions.read",
+    proof: false,
+    params: obj({
+      clientId: clientIdShape,
+      project: idShape,
+      conversation: idShape,
+      after: opt(int(0, Number.MAX_SAFE_INTEGER))
+    }),
+    result: alt(obj({
+      subscription: subscriptionIdShape,
+      epoch: epochIdShape,
+      seq: int(0, Number.MAX_SAFE_INTEGER),
+      events: list(sequencedEventShape, 1000),
+      snapshot: lit(null)
+    }), obj({
+      subscription: subscriptionIdShape,
+      epoch: epochIdShape,
+      seq: int(0, Number.MAX_SAFE_INTEGER),
+      events: lit(null),
+      snapshot: transcriptSnapshotShape
+    }))
+  },
+  "sessions.unsubscribe": {
+    scope: "sessions:read",
+    capability: "sessions.read",
+    proof: false,
+    params: obj({ clientId: clientIdShape, subscription: subscriptionIdShape }),
+    result: emptyResultShape
+  },
+  "sessions.earlier": {
+    scope: "sessions:read",
+    capability: "sessions.read",
+    proof: false,
+    params: obj({
+      clientId: clientIdShape,
+      project: idShape,
+      conversation: idShape,
+      before: idShape,
+      limit: int(1, 50)
+    }),
+    result: obj({
+      turns: list(turnViewShape, 50),
+      earlier: bool()
+    })
+  },
+  "sessions.send": {
+    scope: "sessions:write",
+    capability: "sessions.send",
+    proof: true,
+    params: obj({
+      clientId: clientIdShape,
+      project: idShape,
+      conversation: idShape,
+      text: str(16000, { min: 1 })
+    }),
+    result: obj({ engine: engineStateViewShape, held: bool() })
+  },
+  "sessions.stop": {
+    scope: "sessions:write",
+    capability: "sessions.stop",
+    proof: true,
+    params: obj({
+      clientId: clientIdShape,
+      project: idShape,
+      conversation: idShape
+    }),
+    result: emptyResultShape
+  },
+  "permission.answer": {
+    scope: "permissions:answer",
+    capability: "permissions.answer",
+    proof: true,
+    params: permissionAnswerRequestShape,
+    result: emptyResultShape
+  },
+  "needs.list": {
+    scope: "sessions:read",
+    capability: "needs",
+    proof: false,
+    params: keyOnlyShape,
+    result: obj({ items: list(needsItemShape, 200) })
+  },
+  "assistant.open": {
+    scope: "assistant:chat",
+    capability: "assistant",
+    proof: false,
+    params: obj({ clientId: clientIdShape, project: idShape }),
+    result: obj({ conversation: idShape })
+  },
+  "board.view": {
+    scope: "board:read",
+    capability: "board.read",
+    proof: false,
+    params: obj({
+      clientId: clientIdShape,
+      project: idShape,
+      lane: opt(str(80, { min: 1 })),
+      cursor: opt(cursorShape)
+    }),
+    result: boardViewShape
+  },
+  "board.card": {
+    scope: "board:read",
+    capability: "board.read",
+    proof: false,
+    params: obj({
+      clientId: clientIdShape,
+      project: idShape,
+      card: idShape
+    }),
+    result: cardDetailViewShape
+  },
+  "device.revoke": {
+    scope: null,
+    capability: "device.revoke",
+    proof: true,
+    params: keyOnlyShape,
+    result: emptyResultShape
+  }
+};
+var MOBILE_METHOD_NAMES = Object.keys(MOBILE_METHODS);
+var PAIRING_SECRET_PATTERN = /^[A-Z2-7]{26}$/;
+var hostShape = str(255, { min: 1, pattern: /^[A-Za-z0-9.:_-]+$/ });
+var pairingLinkShape = obj({
+  version: int(1, 1000),
+  host: hostShape,
+  port: int(1, 65535),
+  name: opt(str(255, { min: 1, pattern: /^[A-Za-z0-9._-]+$/ })),
+  codeId: randomIdShape,
+  secret: str(26, { min: 26, pattern: PAIRING_SECRET_PATTERN }),
+  pin: b64url(43),
+  desktopId: randomIdShape
+});
+var isPairingLink = guard(pairingLinkShape);
+var pairRequestShape = obj({
+  clientId: clientIdShape,
+  codeId: randomIdShape,
+  secret: str(26, { min: 26, pattern: PAIRING_SECRET_PATTERN }),
+  deviceName: str(MOBILE_LIMITS.deviceNameChars, { min: 1 }),
+  devicePublicKey: deviceKeyShape,
+  nonce: b64url(43),
+  signature: b64url(86)
+});
+var isPairRequest = guard(pairRequestShape);
+var pairResultShape = obj({
+  device: deviceViewShape,
+  desktop: desktopInfoShape,
+  capabilities: list(nameShape, 64),
+  serverTime: isoShape
+});
+var isPairResult = guard(pairResultShape);
+var TICKET_TTL_SECONDS = 60;
+var ticketRequestProofShape = obj({
+  header: obj({
+    alg: lit("ES256"),
+    typ: lit("lw-ticket+jwt"),
+    kid: deviceIdShape
+  }),
+  payload: obj({
+    htm: lit("POST"),
+    htu: lit("/v1/ticket"),
+    iat: epochSecondsShape,
+    jti: randomIdShape,
+    did: deviceIdShape,
+    jkt: b64url(43)
+  })
+});
+var isTicketRequestProof = guard(ticketRequestProofShape);
+var ticketResultShape = obj({
+  ticket: b64url(43),
+  ttl: int(1, TICKET_TTL_SECONDS),
+  expiresAt: isoShape
+});
+var isTicketResult = guard(ticketResultShape);
+var commandProofShape = obj({
+  header: obj({
+    alg: lit("ES256"),
+    typ: lit("lw-command+jwt"),
+    kid: deviceIdShape
+  }),
+  payload: obj({
+    htm: lit("WS"),
+    htu: lit("/v1/socket"),
+    iat: epochSecondsShape,
+    jti: randomIdShape,
+    did: deviceIdShape,
+    jkt: b64url(43),
+    method: str(64, { min: 1 }),
+    cid: clientIdShape,
+    ph: b64url(43)
+  })
+});
+var isCommandProof = guard(commandProofShape);
+function stem(method) {
+  return method.split(/[._]/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join("");
+}
+var named = {
+  MobileEnvelope: mobileEnvelopeShape,
+  ErrorBody: errorBodyShape,
+  Hello: helloShape,
+  HelloResult: helloResultShape,
+  PublicHello: publicHelloShape,
+  PingResult: pingResultShape,
+  PairingLink: pairingLinkShape,
+  PairRequest: pairRequestShape,
+  PairResult: pairResultShape,
+  DeviceKey: deviceKeyShape,
+  DeviceView: deviceViewShape,
+  TicketRequestProof: ticketRequestProofShape,
+  TicketResult: ticketResultShape,
+  CommandProof: commandProofShape,
+  ProjectItem: projectItemShape,
+  SessionItem: sessionItemShape,
+  EngineStateView: engineStateViewShape,
+  TurnView: turnViewShape,
+  TranscriptSnapshot: transcriptSnapshotShape,
+  TranscriptEvent: transcriptEventShape,
+  SequencedEvent: sequencedEventShape,
+  QuestionView: questionViewShape,
+  GitAddPreview: gitAddPreviewShape,
+  PermissionCardView: permissionCardViewShape,
+  PermissionAnswerRequest: permissionAnswerRequestShape,
+  AssistantMessage: assistantMessageShape,
+  NeedsItem: needsItemShape,
+  LaneView: laneViewShape,
+  CardView: cardViewShape,
+  BoardView: boardViewShape,
+  CardDetailView: cardDetailViewShape,
+  PermissionEvent: permissionEventShape,
+  PermissionDoneEvent: permissionDoneEventShape,
+  NeedsEvent: needsEventShape,
+  EndpointChangedEvent: endpointChangedEventShape,
+  ClosingEvent: closingEventShape
+};
+var all = { ...named };
+for (const method of Object.keys(MOBILE_METHODS)) {
+  all[`${stem(method)}Params`] = MOBILE_METHODS[method].params;
+  all[`${stem(method)}Result`] = MOBILE_METHODS[method].result;
+}
+var MOBILE_SHAPES = all;
+var MOBILE_SCHEMAS = Object.fromEntries(Object.entries(MOBILE_SHAPES).map(([name, shape]) => [
+  name,
+  jsonSchemaOf(shape, name)
+]));
 var CONTROL_TOOL_LIMITS = {
   TITLE_MAX: 160,
   PROMPT_MAX: 30000,
@@ -323,7 +1203,7 @@ var WORKER_TEXT = {
   type: "string",
   description: `Instructions for the worker, at most ${L.PROMPT_MAX} characters`
 };
-var SCOPES = {
+var SCOPES2 = {
   type: "string[]",
   description: `The write scope: at most ${L.FILES_MAX} project-relative paths; a directory covers what is under it, ["."] the whole checkout, [] edits no file`
 };
@@ -833,8 +1713,9 @@ var WRITE_STREAMS = "Split a card into streams only when it touches two or more 
 var REVIEW_FLOW = "To review a card with the user in the CLI: get_review it, then ask the " + "user with your option picker (AskUserQuestion) if you have one. Each " + "pick-ONE group (boxes sharing a `group`) is one single-select question, " + "its options the group's boxes, the one marked (Recommended) first. Gather " + "the ungrouped decisions into multi-select questions of up to 4 boxes " + "each. At most 4 questions per turn — ask again for the rest. A group with " + "more than 4 options cannot fit: say so and send the user to the app for " + "that group. Then call review_card ONCE with exactly what the user picked: " + "a picked box checked: true, an offered but unpicked ungrouped box " + "checked: false, and anything they typed under Other as that box's note. " + "Never tick a decision the user did not pick; only a plain instruction in " + "chat (e.g. 'tick the recommended ones') stands in for the picker. " + "review_card does not move the card, and work starts only once it answers " + "ready: true.";
 var RUN_STREAMS = "A card with streams comes back from get_review with dispatch { waves, " + "briefs }: you are its lead. Per wave, spawn one sub-agent per stream at " + "once (own worktree unless shared) with its brief verbatim; sub-agents " + "never call Lanework or commit. After the wave, merge, revert anything " + "outside each stream's owns, re-run its checks, tick its verify items, " + "checkpoint once. Then the untagged verify items. ";
 var REVIEW_SHORT = "To review a card with the user: get_review it and ask with your option " + "picker, one single-select question per pick-ONE group (recommended " + "first) and the other decisions as multi-select, at most 4 questions a " + "turn; then call review_card ONCE with exactly what they picked (unpicked " + "offered boxes false, Other text as the note). Never tick a decision they " + "did not pick. Work starts only once it answers ready: true.";
-var BOARD_INSTRUCTIONS = INTRO + FIND_BOARD + NO_BOARD + NEW_CARD + REVIEW_GATE + CHECKPOINT_FLOW + STALE + HAND_OFF + WRITE_STREAMS + RUN_STREAMS + REVIEW_SHORT;
-var BOARD_WORKER_INSTRUCTIONS = INTRO + "This connection serves only the tools for working an existing card; " + "creating, linking or reviewing cards needs the full lanework server. " + FIND_BOARD + "None, several, or no git remote: ask the user. Never pick a board by " + "its name. Do not start a card still in todo with decisions unticked. " + CHECKPOINT_FLOW + HAND_OFF + RUN_STREAMS.trimEnd();
+var ASK_RULE = "When you need the user to choose or approve something, ask with your " + "harness's ask tool (Claude: AskUserQuestion; Antigravity: ask_question): " + "at most 4 questions a turn, the recommended option first and marked as " + 'recommended. Never end a reply on "see below" instead. Without an ask ' + "tool, list every option in full in your reply, the recommended one first. ";
+var BOARD_INSTRUCTIONS = INTRO + FIND_BOARD + NO_BOARD + NEW_CARD + REVIEW_GATE + CHECKPOINT_FLOW + STALE + HAND_OFF + WRITE_STREAMS + RUN_STREAMS + ASK_RULE + REVIEW_SHORT;
+var BOARD_WORKER_INSTRUCTIONS = INTRO + "This connection serves only the tools for working an existing card; " + "creating, linking or reviewing cards needs the full lanework server. " + FIND_BOARD + "None, several, or no git remote: ask the user. Never pick a board by " + "its name. Do not start a card still in todo with decisions unticked. " + CHECKPOINT_FLOW + HAND_OFF + RUN_STREAMS + ASK_RULE.trimEnd();
 var ROLE_WORKER_TOOLS = [
   "get_review",
   "checkpoint",
@@ -842,187 +1723,187 @@ var ROLE_WORKER_TOOLS = [
   "set_status"
 ];
 var ROLE_WORKER_INSTRUCTIONS = "lanework is a Kanban board; you are working one card on it, with the " + "board_id and card you were given when this session started. Call " + "get_review first. A card still in todo with decisions unticked is not " + "yours to start: stop and say it needs review. A card sent back carries " + "changesRequested.reason: read it first. A checkpoint means resume: " + "re-run every check it claims passed, then continue from nextStep. " + "Tick boxes with toggle_item only for what you verified yourself; a " + "verify tick sends evidence (the command and whether it passed). Call " + "checkpoint after each item you finish and before you stop. Verified " + "work goes to the review-role lane via set_status, never to done: only " + "a human moves it there. When set_status returns retro, propose at most " + "3 lessons and ask before writing any.";
-var str = { kind: "string" };
+var str2 = { kind: "string" };
 var num = { kind: "number" };
-var bool = { kind: "boolean" };
+var bool2 = { kind: "boolean" };
 var any = { kind: "any" };
-var nullable = (inner) => ({ kind: "nullable", inner });
+var nullable2 = (inner) => ({ kind: "nullable", inner });
 var optional = (inner) => ({ kind: "optional", inner });
-var list = (inner) => ({ kind: "list", inner });
-var record = (inner) => ({ kind: "record", inner });
-var obj = (fields) => ({
+var list2 = (inner) => ({ kind: "list", inner });
+var record2 = (inner) => ({ kind: "record", inner });
+var obj2 = (fields) => ({
   kind: "object",
   fields
 });
-var oneOf = (...values) => ({ kind: "enum", values });
-var PRIORITY2 = nullable(oneOf("low", "medium", "high"));
-var COLUMN_ROLE = nullable(oneOf("intake", "start", "active", "review", "done", "archive"));
-var BOARD_SUMMARY = obj({
-  workspaceId: str,
-  name: str,
-  role: str,
+var oneOf2 = (...values) => ({ kind: "enum", values });
+var PRIORITY2 = nullable2(oneOf2("low", "medium", "high"));
+var COLUMN_ROLE = nullable2(oneOf2("intake", "start", "active", "review", "done", "archive"));
+var BOARD_SUMMARY = obj2({
+  workspaceId: str2,
+  name: str2,
+  role: str2,
   changeSeq: num,
-  repo: nullable(str)
+  repo: nullable2(str2)
 });
-var CHECKLIST_ITEM = obj({
-  key: str,
-  section: oneOf("decisions", "verify"),
-  text: str,
-  checked: bool,
-  checkedAt: nullable(str),
-  note: nullable(str),
-  group: nullable(str),
-  stream: nullable(str),
+var CHECKLIST_ITEM = obj2({
+  key: str2,
+  section: oneOf2("decisions", "verify"),
+  text: str2,
+  checked: bool2,
+  checkedAt: nullable2(str2),
+  note: nullable2(str2),
+  group: nullable2(str2),
+  stream: nullable2(str2),
   checkedBy: optional(any),
   evidence: optional(any)
 });
-var STREAM = obj({
-  key: str,
-  title: str,
-  goal: str,
-  role: oneOf("research", "implement", "test"),
-  owns: list(str),
-  reads: list(str),
-  dependsOn: list(str),
-  isolation: oneOf("worktree", "shared"),
+var STREAM = obj2({
+  key: str2,
+  title: str2,
+  goal: str2,
+  role: oneOf2("research", "implement", "test"),
+  owns: list2(str2),
+  reads: list2(str2),
+  dependsOn: list2(str2),
+  isolation: oneOf2("worktree", "shared"),
   position: num
 });
-var DISPATCH = obj({ waves: list(list(str)), briefs: record(str) });
+var DISPATCH = obj2({ waves: list2(list2(str2)), briefs: record2(str2) });
 var CARD_FIELDS = {
-  id: str,
-  workspaceId: str,
+  id: str2,
+  workspaceId: str2,
   seq: num,
   revision: num,
-  type: oneOf("epic", "issue", "task"),
-  parentId: nullable(str),
-  columnKey: str,
-  rank: str,
-  title: str,
-  body: str,
+  type: oneOf2("epic", "issue", "task"),
+  parentId: nullable2(str2),
+  columnKey: str2,
+  rank: str2,
+  title: str2,
+  body: str2,
   priority: PRIORITY2,
-  estimate: nullable(num),
-  categoryKey: nullable(str),
-  taskId: nullable(str),
-  tags: list(str),
-  checklistProgress: obj({ done: num, total: num }),
-  streams: list(STREAM),
-  metadata: nullable(any),
-  source: nullable(any),
-  createdAt: nullable(str),
-  updatedAt: nullable(str),
-  startedAt: nullable(str),
-  completedAt: nullable(str),
-  dueAt: nullable(str),
-  archivedAt: nullable(str),
-  stale: optional(nullable(any)),
-  changesRequested: optional(nullable(any))
+  estimate: nullable2(num),
+  categoryKey: nullable2(str2),
+  taskId: nullable2(str2),
+  tags: list2(str2),
+  checklistProgress: obj2({ done: num, total: num }),
+  streams: list2(STREAM),
+  metadata: nullable2(any),
+  source: nullable2(any),
+  createdAt: nullable2(str2),
+  updatedAt: nullable2(str2),
+  startedAt: nullable2(str2),
+  completedAt: nullable2(str2),
+  dueAt: nullable2(str2),
+  archivedAt: nullable2(str2),
+  stale: optional(nullable2(any)),
+  changesRequested: optional(nullable2(any))
 };
-var CARD2 = obj(CARD_FIELDS);
+var CARD2 = obj2(CARD_FIELDS);
 var DETAIL_FIELDS = {
   ...CARD_FIELDS,
-  checklist: list(CHECKLIST_ITEM),
-  assignees: obj({ users: list(str), agents: list(str) }),
-  links: list(any),
-  attachments: list(any),
-  subscribers: list(str),
-  subscribed: bool,
-  favorite: bool,
+  checklist: list2(CHECKLIST_ITEM),
+  assignees: obj2({ users: list2(str2), agents: list2(str2) }),
+  links: list2(any),
+  attachments: list2(any),
+  subscribers: list2(str2),
+  subscribed: bool2,
+  favorite: bool2,
   commentCount: num
 };
-var CARD_DETAIL_NO_DISPATCH = obj(DETAIL_FIELDS);
+var CARD_DETAIL_NO_DISPATCH = obj2(DETAIL_FIELDS);
 var CHECKPOINT_FIELDS = {
-  id: str,
-  agent: str,
-  userId: str,
-  machineId: nullable(str),
-  createdAt: str,
-  request: nullable(str),
-  summary: str,
-  nextStep: nullable(str),
-  files: list(str),
-  commands: list(obj({ command: str, ok: nullable(bool) })),
-  host: nullable(str),
-  session: nullable(str),
-  git: nullable(obj({
-    branch: nullable(str),
-    head: nullable(str),
-    wipRef: nullable(str),
-    wipSha: nullable(str),
-    diffStat: nullable(str)
+  id: str2,
+  agent: str2,
+  userId: str2,
+  machineId: nullable2(str2),
+  createdAt: str2,
+  request: nullable2(str2),
+  summary: str2,
+  nextStep: nullable2(str2),
+  files: list2(str2),
+  commands: list2(obj2({ command: str2, ok: nullable2(bool2) })),
+  host: nullable2(str2),
+  session: nullable2(str2),
+  git: nullable2(obj2({
+    branch: nullable2(str2),
+    head: nullable2(str2),
+    wipRef: nullable2(str2),
+    wipSha: nullable2(str2),
+    diffStat: nullable2(str2)
   }))
 };
 var CARD_REF_FIELDS = {
-  id: str,
-  taskId: nullable(str),
-  title: str
+  id: str2,
+  taskId: nullable2(str2),
+  title: str2
 };
-var CARD_ACK = obj({
+var CARD_ACK = obj2({
   ...CARD_REF_FIELDS,
-  columnKey: str,
+  columnKey: str2,
   revision: num,
   done: num,
   total: num
 });
 var BOARD_TOOL_OUTPUT_SHAPES = {
-  list_boards: obj({
-    repo: optional(str),
-    boards: list(BOARD_SUMMARY),
-    next: optional(str)
+  list_boards: obj2({
+    repo: optional(str2),
+    boards: list2(BOARD_SUMMARY),
+    next: optional(str2)
   }),
-  create_board: obj({ board_id: str, name: str, slug: str, repo: str }),
-  link_repo: obj({
-    repo: str,
-    previous: nullable(str),
-    boards: list(BOARD_SUMMARY)
+  create_board: obj2({ board_id: str2, name: str2, slug: str2, repo: str2 }),
+  link_repo: obj2({
+    repo: str2,
+    previous: nullable2(str2),
+    boards: list2(BOARD_SUMMARY)
   }),
-  board_summary: obj({
-    workspaceId: str,
-    role: str,
+  board_summary: obj2({
+    workspaceId: str2,
+    role: str2,
     head: num,
-    lanes: list(obj({ key: str, label: str, role: COLUMN_ROLE, count: num })),
+    lanes: list2(obj2({ key: str2, label: str2, role: COLUMN_ROLE, count: num })),
     stale: num,
-    categories: list(obj({ key: str, name: str })),
-    tags: obj({ max: num, allowed: list(str) }),
-    labels: list(obj({ tag: str, name: str, tone: str }))
+    categories: list2(obj2({ key: str2, name: str2 })),
+    tags: obj2({ max: num, allowed: list2(str2) }),
+    labels: list2(obj2({ tag: str2, name: str2, tone: str2 }))
   }),
-  list_reviews: obj({
-    items: list(CARD2),
+  list_reviews: obj2({
+    items: list2(CARD2),
     head: num,
-    columns: list(obj({ key: str, name: str, role: COLUMN_ROLE }))
+    columns: list2(obj2({ key: str2, name: str2, role: COLUMN_ROLE }))
   }),
-  get_review: obj({
+  get_review: obj2({
     item: CARD_DETAIL_NO_DISPATCH,
-    checkpoint: nullable(obj({
+    checkpoint: nullable2(obj2({
       ...CHECKPOINT_FIELDS,
-      nextStepFrom: nullable(obj({ id: str, agent: str, createdAt: str }))
+      nextStepFrom: nullable2(obj2({ id: str2, agent: str2, createdAt: str2 }))
     })),
-    dispatch: nullable(DISPATCH)
+    dispatch: nullable2(DISPATCH)
   }),
-  create_review: obj({ card: CARD_ACK }),
-  update_review: obj({ card: CARD_ACK }),
-  toggle_item: obj({
+  create_review: obj2({ card: CARD_ACK }),
+  update_review: obj2({ card: CARD_ACK }),
+  toggle_item: obj2({
     checklistItem: CHECKLIST_ITEM,
     card: CARD_ACK,
-    ready: bool,
-    open: optional(list(str))
+    ready: bool2,
+    open: optional(list2(str2))
   }),
-  review_card: obj({
-    ready: bool,
-    next: optional(str),
-    open: optional(list(str)),
+  review_card: obj2({
+    ready: bool2,
+    next: optional(str2),
+    open: optional(list2(str2)),
     card: CARD_ACK
   }),
-  set_status: obj({
+  set_status: obj2({
     card: CARD_ACK,
-    retro: optional(obj({ signals: list(any), ask: str }))
+    retro: optional(obj2({ signals: list2(any), ask: str2 }))
   }),
-  delete_review: obj({ archived: str, seq: nullable(num) }),
-  checkpoint: obj({ checkpoint: obj(CHECKPOINT_FIELDS) }),
-  lifecycle_status: obj({
-    waiting: list(obj({ ...CARD_REF_FIELDS, done: num, total: num })),
-    ready: list(obj(CARD_REF_FIELDS)),
-    inFlight: list(obj({ ...CARD_REF_FIELDS, columnKey: str })),
-    review: list(obj({ ...CARD_REF_FIELDS, columnKey: str }))
+  delete_review: obj2({ archived: str2, seq: nullable2(num) }),
+  checkpoint: obj2({ checkpoint: obj2(CHECKPOINT_FIELDS) }),
+  lifecycle_status: obj2({
+    waiting: list2(obj2({ ...CARD_REF_FIELDS, done: num, total: num })),
+    ready: list2(obj2(CARD_REF_FIELDS)),
+    inFlight: list2(obj2({ ...CARD_REF_FIELDS, columnKey: str2 })),
+    review: list2(obj2({ ...CARD_REF_FIELDS, columnKey: str2 }))
   })
 };
 function paramSchema(param) {
@@ -1831,7 +2712,7 @@ async function postJson(api, path, body, signal) {
     data
   };
 }
-function str2(value, max = 2048) {
+function str3(value, max = 2048) {
   return typeof value === "string" && value && value.length <= max ? value : null;
 }
 async function startLoopback(api, input, signal) {
@@ -1844,8 +2725,8 @@ async function startLoopback(api, input, signal) {
     ...input.facts
   }, signal);
   if (!ok)
-    throw refused(api, status, str2(data.error, 200) ?? "");
-  const id = str2(data.id, 64);
+    throw refused(api, status, str3(data.error, 200) ?? "");
+  const id = str3(data.id, 64);
   const authorizeUrl = externalUrlOn(data.authorize_url, api);
   if (!id || !authorizeUrl)
     throw new Error(`${api} returned a login it did not describe (no id, or an authorize URL off its own origin).`);
@@ -1859,9 +2740,9 @@ async function startDevice(api, input, signal) {
     ...input.facts
   }, signal);
   if (!ok)
-    throw refused(api, status, str2(data.error, 200) ?? "");
-  const id = str2(data.id, 64);
-  const deviceCode = str2(data.device_code, 200);
+    throw refused(api, status, str3(data.error, 200) ?? "");
+  const id = str3(data.id, 64);
+  const deviceCode = str3(data.device_code, 200);
   const verificationUri = externalUrlOn(data.verification_uri, api);
   if (!id || !deviceCode || !verificationUri || !looksLikeUserCode(data.user_code))
     throw new Error(`${api} returned a device login it did not describe (missing code, or a verification URL off its own origin).`);
@@ -1882,7 +2763,7 @@ async function redeem(api, grant, verifier, signal) {
     ...grant.deviceCode ? { device_code: grant.deviceCode } : {},
     code_verifier: verifier
   }, signal);
-  const machineId = str2(data.machineId, 64);
+  const machineId = str3(data.machineId, 64);
   const secret = isMachineSecret(data.secret) ? data.secret : null;
   if (ok && machineId && secret)
     return { state: "issued", machineId, secret };
@@ -1900,7 +2781,7 @@ async function redeem(api, grant, verifier, signal) {
   }
   if (status === 401)
     throw new Error(`${api} rejected this sign-in — it expired, was already used, or was never approved. Try signing in again.`);
-  throw refused(api, status, str2(data.error, 200) ?? "");
+  throw refused(api, status, str3(data.error, 200) ?? "");
 }
 
 // apps/desktop/electron/main/auth/loopback.ts
@@ -2079,9 +2960,9 @@ function uuidv7(now = Date.now()) {
   const hex = bytes.toString("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function isUuid(value) {
-  return UUID.test(value);
+  return UUID2.test(value);
 }
 var RANK_WIDTH = 16;
 var RANK_STEP = 1e6;
@@ -2502,7 +3383,7 @@ function streamWaves(streams) {
   }
   return waves;
 }
-function list2(paths) {
+function list3(paths) {
   return paths.length > 0 ? paths.map((path) => `- \`${path}\``).join(`
 `) : "- (none)";
 }
@@ -2524,12 +3405,12 @@ function buildDispatch(card, streams, checklist) {
       "",
       "## You own",
       "Write ONLY inside these paths (a path ending in `/` is a directory):",
-      list2(stream.owns),
+      list3(stream.owns),
       "",
       "If another file must change, do not change it: say so in your report.",
       "",
       "## Read first",
-      list2(stream.reads),
+      list3(stream.reads),
       "",
       "## Done means",
       verify.length > 0 ? verify.join(`
@@ -3647,7 +4528,7 @@ function cardOf(store, board, card) {
     fail("not_found", `card ${String(card)} not found on this board`);
   return detail;
 }
-var str3 = (value) => typeof value === "string" ? value : undefined;
+var str4 = (value) => typeof value === "string" ? value : undefined;
 function startColumn(board) {
   return board.config.columns.find((column) => column.role === "start")?.key;
 }
@@ -3712,7 +4593,7 @@ function cardAck(card) {
 }
 var RUNS = {
   list_boards(args, { store }) {
-    const remote = str3(args.repo);
+    const remote = str4(args.repo);
     if (remote === undefined)
       return { boards: store.boardSummaries() };
     const repo = normalizeRepo(remote);
@@ -3728,7 +4609,7 @@ var RUNS = {
   create_board(args, { store }) {
     const project = store.createProject({
       name: String(args.name),
-      slug: str3(args.slug),
+      slug: str4(args.slug),
       repo: String(args.repo)
     });
     return {
@@ -3784,12 +4665,12 @@ var RUNS = {
   list_reviews(args, { store }) {
     const board = boardOf(store, args.board_id);
     const order = columnOrder(board);
-    const taskId = str3(args.task_id)?.toUpperCase();
+    const taskId = str4(args.task_id)?.toUpperCase();
     const cards = store.listWorkItems(board.id, {
-      column: str3(args.column),
-      category: str3(args.category),
-      priority: str3(args.priority),
-      tag: str3(args.tag),
+      column: str4(args.column),
+      category: str4(args.category),
+      priority: str4(args.priority),
+      tag: str4(args.tag),
       includeDeleted: args.include_archived === true
     }).filter((card) => !taskId || card.taskId === taskId).sort((a, b) => (order.get(a.columnKey)?.position ?? 999) - (order.get(b.columnKey)?.position ?? 999) || a.rank.localeCompare(b.rank) || a.id.localeCompare(b.id));
     const limit = typeof args.limit === "number" ? args.limit : 50;
@@ -3817,20 +4698,20 @@ var RUNS = {
     const checklist = args.checklist ?? [];
     const streams = args.streams;
     checkStreamPlan(streams, checklist);
-    let parentId = str3(args.parent_id);
+    let parentId = str4(args.parent_id);
     if (parentId)
       parentId = cardOf(store, board, parentId).id;
     const item = store.createWorkItem(board.id, {
       title: String(args.title),
-      body: str3(args.body),
-      categoryKey: str3(args.category),
+      body: str4(args.body),
+      categoryKey: str4(args.category),
       checklist,
-      columnKey: str3(args.column) ?? startColumn(board),
+      columnKey: str4(args.column) ?? startColumn(board),
       parentId,
-      priority: str3(args.priority),
+      priority: str4(args.priority),
       streams,
       tags: args.tags,
-      type: str3(args.type)
+      type: str4(args.type)
     });
     return { card: cardAck(item) };
   },
@@ -3852,10 +4733,10 @@ var RUNS = {
     if (streams)
       checkStreamPlan(streams, checklist ?? asInput(current.checklist));
     const item = store.updateWorkItem(current.id, {
-      title: str3(args.title),
-      body: str3(args.body),
-      categoryKey: str3(args.category),
-      priority: str3(args.priority),
+      title: str4(args.title),
+      body: str4(args.body),
+      categoryKey: str4(args.category),
+      priority: str4(args.priority),
       tags: args.tags,
       streams,
       checklist
@@ -3941,8 +4822,8 @@ var RUNS = {
     const git = args.git;
     const request = {
       summary: String(args.summary),
-      request: str3(args.request) ?? null,
-      nextStep: str3(args.next_step) ?? null,
+      request: str4(args.request) ?? null,
+      nextStep: str4(args.next_step) ?? null,
       files: args.files,
       commands: args.commands,
       host,
