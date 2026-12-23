@@ -18,17 +18,17 @@ the same MCP server and hook from **Settings → Agents**.
 
 `plugins/lanework/bin/lanework-checkpoint.cjs` is a build output, committed
 because a Claude Code plugin installs by cloning this repository. Its source
-is the hook in [fuongz/lanework](https://github.com/fuongz/lanework)
+is the hook in [lanework-dev/lanework](https://github.com/lanework-dev/lanework)
 (`apps/desktop/electron/hook/`), which the desktop app bundles too.
 `plugins/lanework/build.json` names the commit it was built from and the bun
 that built it.
 
-Every push to fuongz/lanework's main rebuilds it (`plugin-sync` workflow
+Every push to lanework-dev/lanework's main rebuilds it (`plugin-sync` workflow
 there); when the bundle changed, it opens or refreshes the `sync/hook` pull
 request here with the bundle, `build.json` and a patch bump of the plugin's
 version. Review and merge it once `check` passes.
 
-To do the same by hand, from a clone of fuongz/lanework with the change
+To do the same by hand, from a clone of lanework-dev/lanework with the change
 committed and this repository cloned next to it as `../lanework-dev/plugins`:
 
 ```sh

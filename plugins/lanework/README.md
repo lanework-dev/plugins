@@ -48,6 +48,6 @@ enter on any other device.
   come with the desktop app only, not this plugin:
   [lanework-dev/kit](https://github.com/lanework-dev/kit).
 - `bin/lanework-checkpoint.cjs` is built from `apps/desktop/electron/hook/`
-  in [fuongz/lanework](https://github.com/fuongz/lanework) and committed here,
+  in [lanework-dev/lanework](https://github.com/lanework-dev/lanework) and committed here,
   because a plugin installs by clone. `build.json` names the commit it was
   built from; see the [repository README](../../README.md).

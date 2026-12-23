@@ -1,5 +1,5 @@
 # The committed hook bundle must be exactly what its source builds to.
-# plugins/lanework/build.json names the fuongz/lanework commit and the bun;
+# plugins/lanework/build.json names the lanework-dev/lanework commit and the bun;
 # this job checks that commit out, rebuilds and compares byte for byte.
 name: check
 
@@ -41,16 +41,16 @@ jobs:
         # before GitHub's API shows that commit: ask again for about a minute.
         run: |
           for attempt in 1 2 3 4 5 6; do
-            if curl -sfo /dev/null "https://api.github.com/repos/fuongz/lanework/commits/$COMMIT"; then
+            if curl -sfo /dev/null "https://api.github.com/repos/lanework-dev/lanework/commits/$COMMIT"; then
               exit 0
             fi
             [ "$attempt" -lt 6 ] && sleep 10
           done
-          echo "::error file=plugins/plugins/lanework/build.json::fuongz/lanework@$COMMIT is not on GitHub. Push it, then re-run this workflow."
+          echo "::error file=plugins/plugins/lanework/build.json::lanework-dev/lanework@$COMMIT is not on GitHub. Push it, then re-run this workflow."
           exit 1
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          repository: fuongz/lanework
+          repository: lanework-dev/lanework
           ref: ${{ steps.stamp.outputs.commit }}
           path: source
           persist-credentials: false
