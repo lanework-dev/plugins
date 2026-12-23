@@ -5,7 +5,7 @@ turn, so every change needs the code owner's review (`.github/CODEOWNERS`).
 
 The hook bundle (`plugins/lanework/bin/lanework-checkpoint.cjs`) is a build
 output. Never edit it by hand: change the hook in
-[fuongz/lanework](https://github.com/fuongz/lanework) and rebuild it as the
+[lanework-dev/lanework](https://github.com/lanework-dev/lanework) and rebuild it as the
 [README](README.md#where-the-code-comes-from) says.
 
 ## Commit messages
@@ -39,7 +39,7 @@ Use [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
   Say what changes for the user: `fix(lanework): skip the hook without Node 18`,
   not `update files`.
 - **body** (optional): why, wrapped at 72 columns. A bundle rebuild names the
-  fuongz/lanework commit it came from: `Built from fuongz/lanework@<short sha>.`
+  lanework-dev/lanework commit it came from: `Built from lanework-dev/lanework@<short sha>.`
 - **breaking change**: `!` after the type or scope and a
   `BREAKING CHANGE: <what to do>` footer, for anything that makes an existing
   install stop working (a renamed plugin or marketplace, a removed command).
@@ -51,7 +51,7 @@ Examples:
 ```text
 build(lanework): rebuild the hook
 
-Built from fuongz/lanework@a74ff27.
+Built from lanework-dev/lanework@a74ff27.
 ```
 
 ```text
