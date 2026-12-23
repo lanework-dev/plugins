@@ -56,7 +56,7 @@ var import_node_fs6 = require("node:fs");
 var import_node_os7 = require("node:os");
 var import_node_path9 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.10.2/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.12.0/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -662,6 +662,111 @@ var permissionAnswerRequestShape = obj({
   answers: opt(record(str(MOBILE_LIMITS.answerChars), MOBILE_LIMITS.answers, MOBILE_LIMITS.answerChars))
 });
 var isPermissionAnswerRequest = guard(permissionAnswerRequestShape);
+var ERROR_CODES = [
+  "unauthorized",
+  "forbidden_scope",
+  "rate_limited",
+  "gone",
+  "managed",
+  "worker",
+  "terminal",
+  "not_ready",
+  "invalid",
+  "unsupported_capability",
+  "unsupported_method",
+  "revoked",
+  "too_large",
+  "internal",
+  "busy"
+];
+var errorBodyShape = obj({
+  code: oneOf(ERROR_CODES),
+  message: str(200),
+  retryable: bool()
+});
+var isErrorBody = guard(errorBodyShape);
+var frameIdShape = str(64, { min: 1, pattern: /^[A-Za-z0-9_-]+$/ });
+var subscriptionIdShape = str(64, {
+  min: 1,
+  pattern: /^[A-Za-z0-9_-]+$/
+});
+var compactJwsShape = str(2048, {
+  min: 5,
+  pattern: /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+});
+var mobileEnvelopeShape = union("type", {
+  request: obj({
+    type: lit("request"),
+    id: frameIdShape,
+    method: nameShape,
+    params: json(),
+    proof: opt(compactJwsShape)
+  }),
+  response: alt(obj({
+    type: lit("response"),
+    id: frameIdShape,
+    ok: lit(true),
+    result: json()
+  }), obj({
+    type: lit("response"),
+    id: frameIdShape,
+    ok: lit(false),
+    error: errorBodyShape
+  })),
+  event: obj({
+    type: lit("event"),
+    event: nameShape,
+    sub: opt(subscriptionIdShape),
+    seq: opt(int(1, Number.MAX_SAFE_INTEGER)),
+    data: json()
+  })
+});
+var isMobileEnvelope = guard(mobileEnvelopeShape);
+var capabilityListShape = list(nameShape, 64);
+var clientInfoShape = obj({
+  app: str(40, { min: 1 }),
+  build: str(40, { min: 1 }),
+  platform: str(20, { min: 1 })
+});
+var helloShape = obj({
+  clientId: clientIdShape,
+  client: clientInfoShape,
+  protocol: int(1, 1000),
+  capabilities: capabilityListShape
+});
+var isHello = guard(helloShape);
+var helloLimitsShape = obj({
+  requestBytes: int(1, 1 << 30),
+  frameBytes: int(1, 1 << 30),
+  subscriptions: int(1, 1000),
+  snapshotTurns: int(1, 1e5),
+  turnTextChars: int(1, 1e7),
+  boardCards: int(1, 1e4)
+});
+var desktopInfoShape = obj({
+  id: randomIdShape,
+  name: str(80, { min: 1 }),
+  version: str(40, { min: 1 })
+});
+var helloResultShape = obj({
+  protocol: int(1, 1000),
+  epoch: epochIdShape,
+  serverTime: isoShape,
+  desktop: desktopInfoShape,
+  capabilities: capabilityListShape,
+  device: deviceViewShape,
+  limits: helloLimitsShape
+});
+var isHelloResult = guard(helloResultShape);
+var publicHelloShape = obj({
+  protocol: int(1, 1000),
+  capabilities: capabilityListShape,
+  desktopId: randomIdShape,
+  pairingOpen: bool(),
+  nonce: str(43, { min: 43, pattern: /^[A-Za-z0-9_-]{43}$/ })
+});
+var isPublicHello = guard(publicHelloShape);
+var pingResultShape = obj({ serverTime: isoShape });
 var SESSION_STATUSES = [
   "working",
   "waiting",
@@ -757,6 +862,12 @@ var needsEventShape = obj({
 var endpointChangedEventShape = obj({
   port: int(1, 65535)
 });
+var assistantWrappedEventShape = alt(obj({
+  clientId: clientIdShape,
+  conversation: idShape,
+  previous: idShape,
+  summary: str(MOBILE_LIMITS.turnTextChars, { min: 1 })
+}), obj({ clientId: clientIdShape, error: errorBodyShape }));
 var closingEventShape = obj({
   reason: oneOf(CLOSING_REASONS)
 });
@@ -765,6 +876,7 @@ var isPermissionDoneEvent = guard(permissionDoneEventShape);
 var isNeedsEvent = guard(needsEventShape);
 var isEndpointChangedEvent = guard(endpointChangedEventShape);
 var isClosingEvent = guard(closingEventShape);
+var isAssistantWrappedEvent = guard(assistantWrappedEventShape);
 var assistantMessageShape = turnViewShape;
 var isAssistantMessage = guard(assistantMessageShape);
 var needsItemShape = union("kind", {
@@ -778,112 +890,11 @@ var needsItemShape = union("kind", {
   })
 });
 var isNeedsItem = guard(needsItemShape);
-var ERROR_CODES = [
-  "unauthorized",
-  "forbidden_scope",
-  "rate_limited",
-  "gone",
-  "managed",
-  "worker",
-  "terminal",
-  "not_ready",
-  "invalid",
-  "unsupported_capability",
-  "unsupported_method",
-  "revoked",
-  "too_large",
-  "internal"
-];
-var errorBodyShape = obj({
-  code: oneOf(ERROR_CODES),
-  message: str(200),
-  retryable: bool()
-});
-var isErrorBody = guard(errorBodyShape);
-var frameIdShape = str(64, { min: 1, pattern: /^[A-Za-z0-9_-]+$/ });
-var subscriptionIdShape = str(64, {
-  min: 1,
-  pattern: /^[A-Za-z0-9_-]+$/
-});
-var compactJwsShape = str(2048, {
-  min: 5,
-  pattern: /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
-});
-var mobileEnvelopeShape = union("type", {
-  request: obj({
-    type: lit("request"),
-    id: frameIdShape,
-    method: nameShape,
-    params: json(),
-    proof: opt(compactJwsShape)
-  }),
-  response: alt(obj({
-    type: lit("response"),
-    id: frameIdShape,
-    ok: lit(true),
-    result: json()
-  }), obj({
-    type: lit("response"),
-    id: frameIdShape,
-    ok: lit(false),
-    error: errorBodyShape
-  })),
-  event: obj({
-    type: lit("event"),
-    event: nameShape,
-    sub: opt(subscriptionIdShape),
-    seq: opt(int(1, Number.MAX_SAFE_INTEGER)),
-    data: json()
-  })
-});
-var isMobileEnvelope = guard(mobileEnvelopeShape);
-var capabilityListShape = list(nameShape, 64);
-var clientInfoShape = obj({
-  app: str(40, { min: 1 }),
-  build: str(40, { min: 1 }),
-  platform: str(20, { min: 1 })
-});
-var helloShape = obj({
-  clientId: clientIdShape,
-  client: clientInfoShape,
-  protocol: int(1, 1000),
-  capabilities: capabilityListShape
-});
-var isHello = guard(helloShape);
-var helloLimitsShape = obj({
-  requestBytes: int(1, 1 << 30),
-  frameBytes: int(1, 1 << 30),
-  subscriptions: int(1, 1000),
-  snapshotTurns: int(1, 1e5),
-  turnTextChars: int(1, 1e7),
-  boardCards: int(1, 1e4)
-});
-var desktopInfoShape = obj({
-  id: randomIdShape,
-  name: str(80, { min: 1 }),
-  version: str(40, { min: 1 })
-});
-var helloResultShape = obj({
-  protocol: int(1, 1000),
-  epoch: epochIdShape,
-  serverTime: isoShape,
-  desktop: desktopInfoShape,
-  capabilities: capabilityListShape,
-  device: deviceViewShape,
-  limits: helloLimitsShape
-});
-var isHelloResult = guard(helloResultShape);
-var publicHelloShape = obj({
-  protocol: int(1, 1000),
-  capabilities: capabilityListShape,
-  desktopId: randomIdShape,
-  pairingOpen: bool(),
-  nonce: str(43, { min: 43, pattern: /^[A-Za-z0-9_-]{43}$/ })
-});
-var isPublicHello = guard(publicHelloShape);
-var pingResultShape = obj({ serverTime: isoShape });
 var keyOnlyShape = obj({ clientId: clientIdShape });
 var emptyResultShape = obj({});
+var assistantSummaryShape = str(MOBILE_LIMITS.turnTextChars, {
+  min: 1
+});
 var cursorShape = str(200, { min: 1 });
 var MOBILE_METHODS = {
   hello: {
@@ -1011,6 +1022,35 @@ var MOBILE_METHODS = {
     proof: false,
     params: obj({ clientId: clientIdShape, project: idShape }),
     result: obj({ conversation: idShape })
+  },
+  "assistant.start": {
+    scope: "assistant:chat",
+    capability: "assistant.start",
+    proof: true,
+    params: obj({ clientId: clientIdShape, project: idShape }),
+    result: obj({ conversation: idShape, created: bool() })
+  },
+  "assistant.clear": {
+    scope: "assistant:chat",
+    capability: "assistant.clear",
+    proof: true,
+    params: obj({ clientId: clientIdShape, project: idShape }),
+    result: obj({ conversation: idShape, previous: idShape })
+  },
+  "assistant.wrapup": {
+    scope: "assistant:chat",
+    capability: "assistant.wrapup",
+    proof: true,
+    params: obj({ clientId: clientIdShape, project: idShape }),
+    result: union("state", {
+      running: obj({ state: lit("running") }),
+      done: obj({
+        state: lit("done"),
+        conversation: idShape,
+        previous: idShape,
+        summary: assistantSummaryShape
+      })
+    })
   },
   "board.view": {
     scope: "board:read",
@@ -1155,7 +1195,8 @@ var named = {
   PermissionDoneEvent: permissionDoneEventShape,
   NeedsEvent: needsEventShape,
   EndpointChangedEvent: endpointChangedEventShape,
-  ClosingEvent: closingEventShape
+  ClosingEvent: closingEventShape,
+  AssistantWrappedEvent: assistantWrappedEventShape
 };
 var all = { ...named };
 for (const method of Object.keys(MOBILE_METHODS)) {
@@ -5369,60 +5410,70 @@ function writeLocalCheckpoint(board, taskId, body, agent) {
   }).id;
 }
 
+// apps/desktop/shared/redact-patterns.ts
+var SECRET_FLAG = /(--(?:password|passwd|pass|token|api-key|apikey|secret|client-secret|access-token|auth-token)(?:=|\s+))(["']?)(?!-)(?!\[REDACTED|••••)[^\s"']+/gi;
+function buildSecretRules(tokens) {
+  const S = tokens.secret;
+  const K = tokens.key ?? S;
+  const J = tokens.jwt ?? S;
+  const P = tokens.pemPrefix ?? `${S} $1`;
+  return [
+    [/-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?(?:-----END \1-----|$)/g, P],
+    [/\blw_(?:reg|mch|dev|code)_[A-Za-z0-9_-]+/g, K],
+    [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}/g, K],
+    [/\bwhsec_[A-Za-z0-9]{16,}/g, K],
+    [
+      /\b(?:sk|pk|rk)-(?:ant-|proj-|live-|test-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}/g,
+      K
+    ],
+    [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, K],
+    [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, K],
+    [/\bgl(?:pat|dt|rt|ptt|cbt|imt|oas|soat|ft|agent)-[A-Za-z0-9_-]{16,}/g, K],
+    [/\bnpm_[A-Za-z0-9]{20,}/g, K],
+    [/\bhf_[A-Za-z0-9]{20,}/g, K],
+    [/\bpypi-[A-Za-z0-9_-]{30,}/g, K],
+    [/\bxox[abposre]-[A-Za-z0-9-]{10,}/g, K],
+    [/\bxapp-[A-Za-z0-9-]{10,}/g, K],
+    [/\bhooks\.slack\.com\/services\/[A-Za-z0-9/_-]+/g, `hooks.slack.com/${S}`],
+    [/\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g, K],
+    [/\bAIza[0-9A-Za-z_-]{30,}/g, K],
+    [/\bya29\.[A-Za-z0-9_-]{20,}/g, K],
+    [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, J],
+    [
+      /\b(Bearer|Basic)\s+(?!\[REDACTED|••••)[A-Za-z0-9._~+/=-]{12,}/gi,
+      `$1 ${S}`
+    ],
+    [
+      /(\bAuthorization\s*[:=]\s*["']?(?:[A-Za-z]+\s+)?)(?!\[REDACTED|••••)[^\s"',;]{8,}/gi,
+      `$1${S}`
+    ],
+    [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi, `$1${S}@`],
+    [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]{16,}@/gi, `$1${S}@`],
+    [/((?:^|\s)(?:-u|--user)(?:=|\s*))(["']?)[^\s"':]+:[^\s"']+/g, `$1$2${S}`],
+    [
+      /(\b(?:docker|podman|nerdctl|helm)\s+(?:registry\s+)?login\b[^\n]*?\s-p\s*)(["']?)(?!-)[^\s"']+/g,
+      `$1$2${S}`
+    ],
+    [/(\bsshpass\s+(?:-\w+\s+)*?-p\s*)(["']?)(?!-)[^\s"']+/g, `$1$2${S}`],
+    [
+      /(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]*?\s-p)(["']?)(?![\s"'-])[^\s"']+/g,
+      `$1$2${S}`
+    ],
+    [SECRET_FLAG, `$1$2${S}`],
+    [
+      /\b([A-Za-z0-9_]*(?:api[_-]?key|secret|passw(?:or)?d|passphrase|token|credential|private[_-]?key|access[_-]?key|auth[_-]?key)[A-Za-z0-9_]*)(["']?\s*[:=]\s*["']?)(?!\[REDACTED|••••)[^\s"',;]{6,}/gi,
+      `$1$2${S}`
+    ]
+  ];
+}
+
 // apps/desktop/electron/hook/redact.ts
-var R = "[REDACTED]";
-var SECRET_FLAG = /(--(?:password|passwd|pass|token|api-key|apikey|secret|client-secret|access-token|auth-token)(?:=|\s+))(["']?)(?!-)(?!\[REDACTED)[^\s"']+/gi;
-var RULES = [
-  [
-    /-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?(?:-----END \1-----|$)/g,
-    "[REDACTED $1]"
-  ],
-  [/\blw_(?:reg|mch|dev|code)_[A-Za-z0-9_-]+/g, R],
-  [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}/g, R],
-  [/\bwhsec_[A-Za-z0-9]{16,}/g, R],
-  [
-    /\b(?:sk|pk|rk)-(?:ant-|proj-|live-|test-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}/g,
-    R
-  ],
-  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, R],
-  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, R],
-  [/\bgl(?:pat|dt|rt|ptt|cbt|imt|oas|soat|ft|agent)-[A-Za-z0-9_-]{16,}/g, R],
-  [/\bnpm_[A-Za-z0-9]{20,}/g, R],
-  [/\bhf_[A-Za-z0-9]{20,}/g, R],
-  [/\bpypi-[A-Za-z0-9_-]{30,}/g, R],
-  [/\bxox[abposre]-[A-Za-z0-9-]{10,}/g, R],
-  [/\bxapp-[A-Za-z0-9-]{10,}/g, R],
-  [/\bhooks\.slack\.com\/services\/[A-Za-z0-9/_-]+/g, `hooks.slack.com/${R}`],
-  [/\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g, R],
-  [/\bAIza[0-9A-Za-z_-]{30,}/g, R],
-  [/\bya29\.[A-Za-z0-9_-]{20,}/g, R],
-  [
-    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-    "[REDACTED jwt]"
-  ],
-  [/\b(Bearer|Basic)\s+(?!\[REDACTED)[A-Za-z0-9._~+/=-]{12,}/gi, `$1 ${R}`],
-  [
-    /(\bAuthorization\s*[:=]\s*["']?(?:[A-Za-z]+\s+)?)(?!\[REDACTED)[^\s"',;]{8,}/gi,
-    `$1${R}`
-  ],
-  [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi, `$1${R}@`],
-  [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]{16,}@/gi, `$1${R}@`],
-  [/((?:^|\s)(?:-u|--user)(?:=|\s*))(["']?)[^\s"':]+:[^\s"']+/g, `$1$2${R}`],
-  [
-    /(\b(?:docker|podman|nerdctl|helm)\s+(?:registry\s+)?login\b[^\n]*?\s-p\s*)(["']?)(?!-)[^\s"']+/g,
-    `$1$2${R}`
-  ],
-  [/(\bsshpass\s+(?:-\w+\s+)*?-p\s*)(["']?)(?!-)[^\s"']+/g, `$1$2${R}`],
-  [
-    /(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]*?\s-p)(["']?)(?![\s"'-])[^\s"']+/g,
-    `$1$2${R}`
-  ],
-  [SECRET_FLAG, `$1$2${R}`],
-  [
-    /\b([A-Za-z0-9_]*(?:api[_-]?key|secret|passw(?:or)?d|passphrase|token|credential|private[_-]?key|access[_-]?key|auth[_-]?key)[A-Za-z0-9_]*)(["']?\s*[:=]\s*["']?)(?!\[REDACTED)[^\s"',;]{6,}/gi,
-    `$1$2${R}`
-  ]
-];
+var RULES = buildSecretRules({
+  secret: "[REDACTED]",
+  key: "[REDACTED]",
+  jwt: "[REDACTED jwt]",
+  pemPrefix: "[REDACTED $1]"
+});
 function redact(input) {
   let out = input;
   for (const [pattern, replacement] of RULES)
