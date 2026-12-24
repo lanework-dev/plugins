@@ -44,7 +44,6 @@ __export(exports_lanework_checkpoint, {
   digest: () => digest,
   digestCodex: () => digestCodex,
   digestOpencode: () => digestOpencode,
-  isSecretFile: () => isSecretFile,
   readOpencodeSession: () => readOpencodeSession,
   redact: () => redact,
   snapshot: () => snapshot
@@ -1996,6 +1995,23 @@ function toolInputSchema(shape) {
   };
 }
 
+// apps/desktop/shared/secret-files.ts
+var SECRET_FILES = [
+  /^\.env(?!\.(?:example|sample|template|dist|defaults)$)(?:\..*)?$/,
+  /\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg)$/,
+  /^id_(?:rsa|dsa|ecdsa|ed25519)(?:[._-].*)?$/,
+  /\.tfstate(?:\..*)?$/,
+  /\.tfvars(?:\.json)?$/,
+  /^service[-_]?account.*\.json$/,
+  /^credentials.*\.json$/,
+  /^client_secret.*\.json$/,
+  /^(?:\.envrc|\.npmrc|\.pypirc|\.netrc|_netrc|\.git-credentials|\.htpasswd|\.pgpass|\.dockercfg|\.s3cfg|\.boto)$/
+];
+function isSecretFile(path) {
+  const name = (path.split("/").at(-1) ?? path).toLowerCase();
+  return SECRET_FILES.some((pattern) => pattern.test(name));
+}
+
 // apps/desktop/electron/main/git/runner.ts
 var import_node_child_process3 = require("node:child_process");
 
@@ -2242,6 +2258,14 @@ var READ_FLAGS = [
   "-c",
   "core.hooksPath=/dev/null"
 ];
+var READ_ENV = {
+  GIT_NO_LAZY_FETCH: "1"
+};
+var PARTIAL_CLONE_MESSAGE = "This is a partial clone: some files are not downloaded. Fetch them in a terminal to see this.";
+function missesObjects(stderr) {
+  return /lazy fetching disabled|from promisor remote/i.test(stderr);
+}
+
 class GitMissingError extends Error {
 }
 function silentFailure(args, error, options) {
@@ -2274,6 +2298,8 @@ async function exec(flags, cwd, args, options) {
       if (code !== null && ok.includes(code))
         return resolve({ stdout, code });
       const message = options.encoding === "base64" ? Buffer.from(stderr, "base64").toString("utf8") : stderr || stdout;
+      if (missesObjects(message))
+        return reject(new Error(PARTIAL_CLONE_MESSAGE));
       const said = message.trim() || silentFailure(args, error, options);
       reject(new Error(said.split(`
 `).slice(-6).join(`
@@ -2282,7 +2308,8 @@ async function exec(flags, cwd, args, options) {
   });
 }
 function gitRead(cwd, args, options = {}) {
-  return exec(READ_FLAGS, cwd, args, options);
+  const env = { ...options.env ?? process.env, ...READ_ENV };
+  return exec(READ_FLAGS, cwd, args, { ...options, env });
 }
 async function gitReadOut(cwd, args, options = {}) {
   return (await gitRead(cwd, args, options)).stdout;
@@ -2399,6 +2426,20 @@ var import_node_crypto = require("node:crypto");
 var import_promises = require("node:fs/promises");
 var import_node_path2 = require("node:path");
 var OFF = new Set(["false", "no", "off", "0", ""]);
+var REMOTE_KEYS = new Set(["core.gitproxy", "core.alternaterefscommand"]);
+var REMOTE_VARIABLES = [".uploadpack", ".receivepack", ".vcs"];
+function riskyRemote(lower, value) {
+  if (REMOTE_KEYS.has(lower) || lower.startsWith("protocol."))
+    return true;
+  if (lower.startsWith("remote."))
+    return REMOTE_VARIABLES.some((name) => lower.endsWith(name)) || lower.endsWith("url") && runsHelper(value);
+  if (lower.startsWith("credential."))
+    return lower.endsWith("helper");
+  if (lower.startsWith("url."))
+    return runsHelper(lower.slice("url.".length));
+  return false;
+}
+var runsHelper = (address) => /^\s*ext::/i.test(address);
 function risky(key, value) {
   const lower = key.toLowerCase();
   if (lower.startsWith("filter."))
@@ -2415,7 +2456,7 @@ function risky(key, value) {
     return true;
   if (lower.startsWith("diff.") && (lower.endsWith(".command") || lower.endsWith(".textconv")))
     return true;
-  return false;
+  return riskyRemote(lower, value);
 }
 async function commonDir(folder) {
   try {
@@ -2448,6 +2489,39 @@ async function configFindings(folder) {
   }
   return found;
 }
+var SUBMODULES_AT_ONCE = 8;
+async function submoduleFindings(folder, prefix = "") {
+  const top = await gitReadOut(folder, ["rev-parse", "--show-toplevel"], {
+    timeout: 5000
+  }).then((out) => out.replace(/\r?\n$/, ""), () => null);
+  if (!top)
+    return [];
+  const index = await gitReadOut(top, ["ls-files", "--stage", "-z"], {
+    timeout: 15000,
+    maxBuffer: 256 * 1024 * 1024
+  });
+  const paths = new Set;
+  for (const entry of index.split("\x00"))
+    if (entry.startsWith("160000 "))
+      paths.add(entry.slice(entry.indexOf("\t") + 1));
+  const waiting = [...paths];
+  const found = [];
+  const work = async () => {
+    for (let path = waiting.pop();path; path = waiting.pop()) {
+      const dir = import_node_path2.join(top, path);
+      if (!await import_promises.stat(import_node_path2.join(dir, ".git")).catch(() => null))
+        continue;
+      const submodule = `${prefix}${path}`;
+      const own = await configFindings(dir).catch(() => []);
+      for (const finding of own)
+        if (finding.kind === "config")
+          found.push({ ...finding, submodule });
+      found.push(...await submoduleFindings(dir, `${submodule}/`));
+    }
+  };
+  await Promise.all(Array.from({ length: SUBMODULES_AT_ONCE }, work));
+  return found;
+}
 async function hookFindings(dir) {
   const hooks = import_node_path2.join(dir, "hooks");
   const names = await import_promises.readdir(hooks).catch(() => []);
@@ -2468,15 +2542,16 @@ async function scanRepoTrust(folder) {
   const dir = await commonDir(folder);
   if (!dir)
     return { risky: false, findings: [], gitDir: null };
-  const [config, hooks] = await Promise.all([
+  const [config, submodules, hooks] = await Promise.all([
     configFindings(folder).catch(() => []),
+    submoduleFindings(folder),
     hookFindings(dir)
   ]);
-  const findings = [...config, ...hooks];
+  const findings = [...config, ...submodules, ...hooks];
   return { risky: findings.length > 0, findings, gitDir: dir };
 }
 function trustFingerprint(findings) {
-  return findings.map((f) => f.kind === "hook" ? `hook:${f.name}` : `config:${f.key}=${f.value}`).sort().join(`
+  return findings.map((f) => f.kind === "hook" ? `hook:${f.name}` : `config:${f.submodule ? `${f.submodule}:` : ""}${f.key}=${f.value}`).sort().join(`
 `);
 }
 
@@ -5556,7 +5631,7 @@ function git(cwd, args, env) {
   const safe = args[0] === "diff" ? ["diff", "--no-ext-diff", "--no-textconv", ...args.slice(1)] : args;
   return import_node_child_process6.execFileSync("git", [...READ_FLAGS, ...safe], {
     cwd,
-    env: { ...process.env, ...env },
+    env: { ...process.env, ...env, ...READ_ENV },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     timeout: PUSH_TIMEOUT_MS
@@ -6139,21 +6214,6 @@ async function boardFor(remote, secret) {
     writeJson(BOARDS_FILE, { ...cache, [key]: { id, at: Date.now() } });
   return id;
 }
-var SECRET_FILES = [
-  /^\.env(?!\.(?:example|sample|template|dist|defaults)$)(?:\..*)?$/,
-  /\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg)$/,
-  /^id_(?:rsa|dsa|ecdsa|ed25519)(?:[._-].*)?$/,
-  /\.tfstate(?:\..*)?$/,
-  /\.tfvars(?:\.json)?$/,
-  /^service[-_]?account.*\.json$/,
-  /^credentials.*\.json$/,
-  /^client_secret.*\.json$/,
-  /^(?:\.envrc|\.npmrc|\.pypirc|\.netrc|_netrc|\.git-credentials|\.htpasswd|\.pgpass|\.dockercfg|\.s3cfg|\.boto)$/
-];
-function isSecretFile(path) {
-  const name = import_node_path9.basename(path).toLowerCase();
-  return SECRET_FILES.some((pattern) => pattern.test(name));
-}
 function refusal(root, env) {
   const changed = git(root, ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT", "HEAD"], env).split("\x00").filter(Boolean);
   const file = changed.find(isSecretFile);
@@ -6170,7 +6230,7 @@ function refusal(root, env) {
     "HEAD"
   ], {
     cwd: root,
-    env: { ...process.env, ...env },
+    env: { ...process.env, ...env, ...READ_ENV },
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: PUSH_TIMEOUT_MS
