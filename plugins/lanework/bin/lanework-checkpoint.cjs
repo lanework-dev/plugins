@@ -2383,6 +2383,8 @@ var WEB_FETCH_TOOLS = new Set([
 
 // apps/desktop/shared/orchestration.ts
 var CONTROL_INPUT_MAX = 256 * 1024;
+var LEAD_AGENTS = ["claude", "codex", "antigravity"];
+var CONDUCTOR_AGENTS = [...LEAD_AGENTS, "opencode"];
 var LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 // apps/desktop/electron/main/paths.ts
