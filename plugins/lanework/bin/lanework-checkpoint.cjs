@@ -39,11 +39,14 @@ var __export = (target, all) => {
 // apps/desktop/electron/hook/lanework-checkpoint.ts
 var exports_lanework_checkpoint = {};
 __export(exports_lanework_checkpoint, {
+  boardIdOf: () => boardIdOf,
   buildBody: () => buildBody,
   checkedApi: () => checkedApi,
+  clipTail: () => clipTail,
   digest: () => digest,
   digestCodex: () => digestCodex,
   digestOpencode: () => digestOpencode,
+  isCardWrite: () => isCardWrite,
   readOpencodeSession: () => readOpencodeSession,
   redact: () => redact,
   snapshot: () => snapshot
@@ -51,11 +54,11 @@ __export(exports_lanework_checkpoint, {
 module.exports = __toCommonJS(exports_lanework_checkpoint);
 var import_node_child_process6 = require("node:child_process");
 var import_node_crypto6 = require("node:crypto");
-var import_node_fs6 = require("node:fs");
+var import_node_fs7 = require("node:fs");
 var import_node_os7 = require("node:os");
-var import_node_path9 = require("node:path");
+var import_node_path10 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.12.0/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.14.0/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -1207,6 +1210,241 @@ var MOBILE_SCHEMAS = Object.fromEntries(Object.entries(MOBILE_SHAPES).map(([name
   name,
   jsonSchemaOf(shape, name)
 ]));
+var SECRET_FLAG = /(--(?:password|passwd|pass|token|api-key|apikey|secret|client-secret|access-token|auth-token)(?:=|\s+))(["']?)(?!-)(?!\[REDACTED|••••)[^\s"']+/gi;
+var SECRET_NAME = "[A-Za-z0-9_]*(?:api[_-]?key|secret|passw(?:or)?d|pwd|passphrase|token|credential|private[_-]?key|access[_-]?key|auth[_-]?key)[A-Za-z0-9_]*";
+var SECRET_NAME_ANY_CASE = anyCase(SECRET_NAME);
+var SKIP = "(?!\\[REDACTED|••••)";
+var END = `(?=[\\s"',;)}\\]]|$)`;
+var VALUE = `[^\\s"',;)}\\]]+`;
+var QUOTED_ASSIGNMENT = new RegExp(`\\b(${SECRET_NAME})(["']?\\s*[:=]\\s*)(["'\`])${SKIP}[^"'\`\\n]{4,}`, "gi");
+var ENV_SECRET_PART = "(?:[A-Z0-9]*(?:API_?KEY|SECRET|PASSW(?:OR)?D|PWD|PASSPHRASE|TOKEN|CREDENTIAL|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY)[A-Z0-9]*|PASS)";
+var ENV_NAME = `(?:[A-Z0-9]+_){0,8}${ENV_SECRET_PART}(?:_[A-Z0-9]+){0,8}`;
+var NOT_ENV_REF = "(?!\\$[A-Z_][A-Z0-9_]*(?![A-Za-z0-9_])|\\$\\{(?![^}\\s]*[-=])[^}\\s]*\\}(?!\\S)|\\$\\()";
+var ENV_VALUE = "[^\\s\"'`]+";
+var ENV_ASSIGNMENT = new RegExp(`(?<![A-Za-z0-9_])(${ENV_NAME})(=)${SKIP}${NOT_ENV_REF}${ENV_VALUE}`, "g");
+var SPACED_ENV_CODE = [
+  `(?:string|number|boolean|any|unknown|never|undefined|null|true|false)${END}`,
+  "[A-Za-z_$][\\w$]*\\s*\\(",
+  `[a-z_$][A-Za-z_$]*(?:\\.[A-Za-z_$][A-Za-z_$]*)+${END}`
+].join("|");
+var SPACED_ENV_ASSIGNMENT = new RegExp(`(?<![A-Za-z0-9_])(${ENV_NAME})([ \\t]*:[ \\t]*|[ \\t]+=[ \\t]*|=[ \\t]+)${SKIP}${NOT_ENV_REF}(?!${SPACED_ENV_CODE})${ENV_VALUE}`, "g");
+var EXPORT_ASSIGNMENT = new RegExp(`(\\bexport\\s+${SECRET_NAME_ANY_CASE})(=)${SKIP}${NOT_ENV_REF}${ENV_VALUE}`, "g");
+var TYPED_NAME = `(?:Uint8|Uint8Clamped|Int8|Uint16|Int16|Uint32|Int32|Float16|Float32|Float64|BigInt64|BigUint64)Array${END}`;
+var MIXED = `(?=[^\\s"',;)}\\]]*[A-Za-z])(?=[^\\s"',;)}\\]]*\\d)`;
+function codeValue(numbers) {
+  const plain = [
+    `(?:string|number|boolean|any|unknown|never|object|bigint|symbol|void|null|undefined|true|false)${END}`,
+    `[A-Z][A-Za-z0-9_]*(?:${END}|[[|])`,
+    ...numbers ? [`-?\\d[\\d_.]*${END}`] : [],
+    "[A-Za-z_$][\\w$]*\\s*[.[]",
+    `[a-z_][a-z0-9_]*[A-Z][\\w$]*${END}`,
+    "\\$"
+  ].join("|");
+  return `[{[]|[A-Za-z_$][\\w$]*\\s*[(<]|${TYPED_NAME}|(?!${MIXED})(?:${plain})`;
+}
+var GLUED_KEY_ASSIGNMENT = new RegExp(`\\b(${SECRET_NAME_ANY_CASE})(=)${SKIP}(?=[A-Za-z_-]*[a-z])(?=[A-Za-z_-]*[A-Z])[A-Za-z_-]{24,}${END}`, "g");
+var PASSWORD_NAME = anyCase("(?:[A-Za-z0-9_]*(?:secret|passw(?:or)?d|pwd|passphrase)[A-Za-z0-9_]*|(?:[A-Za-z0-9]+_){0,8}pass)");
+var PASSWORD_ASSIGNMENT = new RegExp(`\\b(${PASSWORD_NAME})(["']?[ \\t]*[:=][ \\t]*)${SKIP}(?!${codeValue(false)})${VALUE}`, "g");
+var CODE_ASSIGNMENT = new RegExp(`\\b(${SECRET_NAME_ANY_CASE})(["']?[ \\t]*[:=][ \\t]*)${SKIP}(?!${codeValue(true)})${VALUE}`, "g");
+function buildSecretRules(tokens) {
+  const S = tokens.secret;
+  const K = tokens.key ?? S;
+  const J = tokens.jwt ?? S;
+  const P = tokens.pemPrefix ?? `${S} $1`;
+  return [
+    [/-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?(?:-----END \1-----|$)/g, P],
+    [/\blw_(?:reg|mch|dev|code)_[A-Za-z0-9_-]+/g, K],
+    [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}/g, K],
+    [/\bwhsec_[A-Za-z0-9]{16,}/g, K],
+    [
+      /\b(?:sk|pk|rk)-(?:ant-|proj-|live-|test-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}/g,
+      K
+    ],
+    [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, K],
+    [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, K],
+    [/\bgl(?:pat|dt|rt|ptt|cbt|imt|oas|soat|ft|agent)-[A-Za-z0-9_-]{16,}/g, K],
+    [/\bnpm_[A-Za-z0-9]{20,}/g, K],
+    [/\bhf_[A-Za-z0-9]{20,}/g, K],
+    [/\bpypi-[A-Za-z0-9_-]{30,}/g, K],
+    [/\bxox[abposre]-[A-Za-z0-9-]{10,}/g, K],
+    [/\bxapp-[A-Za-z0-9-]{10,}/g, K],
+    [/\bhooks\.slack\.com\/services\/[A-Za-z0-9/_-]+/g, `hooks.slack.com/${S}`],
+    [/\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g, K],
+    [/\bAIza[0-9A-Za-z_-]{30,}/g, K],
+    [/\bya29\.[A-Za-z0-9_-]{20,}/g, K],
+    [/\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, K],
+    [/\bvc[piarkc]_[A-Za-z0-9]{20,}/g, K],
+    [/\bsbp_(?:oauth_)?[A-Za-z0-9]{20,}/g, K],
+    [/\bsb_secret_[A-Za-z0-9_-]{16,}/g, K],
+    [/\bcf(?:ut|k|at)_[A-Za-z0-9]{20,}/g, K],
+    [/\blin_(?:api|oauth)_[A-Za-z0-9]{30,}/g, K],
+    [/\b(?:ntn|secret)_[A-Za-z0-9]{30,}/g, K],
+    [/\bgsk_[A-Za-z0-9]{40,}/g, K],
+    [/\bdckr_(?:pat|oat)_[A-Za-z0-9_-]{20,}/g, K],
+    [/\bdo[por]_v1_[a-f0-9]{40,}/g, K],
+    [/\bshp(?:at|ss|ca|pa)_[a-f0-9]{32}/g, K],
+    [/\bsntry[su]_[A-Za-z0-9+/=_-]{40,}/g, K],
+    [/\bPMAK-[A-Za-z0-9-]{40,}/g, K],
+    [/\bNRAK-[A-Z0-9]{20,}/g, K],
+    [/\bdapi[a-f0-9]{32}\b/g, K],
+    [/\bSK[a-f0-9]{32}\b/g, K],
+    [/\bkey-[a-f0-9]{32}\b/g, K],
+    [/\bATATT3[A-Za-z0-9_=-]{40,}/g, K],
+    [/(?<![0-9])\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g, K],
+    [
+      /(\bdiscord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/)\d+\/[A-Za-z0-9_-]+/gi,
+      `$1${S}`
+    ],
+    [/(\b(?:Set-)?Cookie\s*:\s*)(?!\[REDACTED|••••)[^\r\n"']+/gi, `$1${S}`],
+    [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, J],
+    [
+      /\b(Bearer|Basic)\s+(?!\[REDACTED|••••)[A-Za-z0-9._~+/=-]{12,}/gi,
+      `$1 ${S}`
+    ],
+    [
+      /(\bAuthorization\s*[:=]\s*["']?(?:[A-Za-z]+\s+)?)(?!\[REDACTED|••••)[^\s"',;]{8,}/gi,
+      `$1${S}`
+    ],
+    [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi, `$1${S}@`],
+    [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]{16,}@/gi, `$1${S}@`],
+    [/((?:^|\s)(?:-u|--user)(?:=|\s*))(["']?)[^\s"':]+:[^\s"']+/g, `$1$2${S}`],
+    [
+      /(\b(?:docker|podman|nerdctl|helm)\s+(?:registry\s+)?login\b[^\n]*?\s-p\s*)(["']?)(?!-)[^\s"']+/g,
+      `$1$2${S}`
+    ],
+    [/(\bsshpass\s+(?:-\w+\s+)*?-p\s*)(["']?)(?!-)[^\s"']+/g, `$1$2${S}`],
+    [
+      /(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]*?\s-p)(["']?)(?![\s"'-])[^\s"']+/g,
+      `$1$2${S}`
+    ],
+    [SECRET_FLAG, `$1$2${S}`],
+    [QUOTED_ASSIGNMENT, `$1$2$3${S}`],
+    [ENV_ASSIGNMENT, `$1$2${S}`],
+    [SPACED_ENV_ASSIGNMENT, `$1$2${S}`],
+    [EXPORT_ASSIGNMENT, `$1$2${S}`],
+    [GLUED_KEY_ASSIGNMENT, `$1$2${S}`],
+    [PASSWORD_ASSIGNMENT, `$1$2${S}`],
+    [CODE_ASSIGNMENT, `$1$2${S}`]
+  ];
+}
+function stripPrivate(text, marker = "") {
+  return text.replace(/<private\s*>[\s\S]*?(?:<\/private\s*>|$)/gi, marker);
+}
+function anyCase(pattern) {
+  let out = "";
+  let inClass = false;
+  for (let i = 0;i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "\\") {
+      out += c + (pattern[i + 1] ?? "");
+      i++;
+    } else if (inClass) {
+      if (c === "]")
+        inClass = false;
+      out += c;
+    } else if (c === "[") {
+      inClass = true;
+      out += c;
+    } else if (/[a-z]/i.test(c)) {
+      out += `[${c.toLowerCase()}${c.toUpperCase()}]`;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+var fill = (n, c = "a") => c.repeat(n);
+var join = (...parts) => parts.join("");
+var token = (label, value, before = false) => ({
+  label,
+  text: value,
+  redacted: true,
+  secret: value,
+  before
+});
+var inLine = (label, text, secret, before = false) => ({ label, text, redacted: true, secret, before });
+var plain = (label, text) => ({
+  label,
+  text,
+  redacted: false
+});
+var REDACT_SAMPLES = [
+  token("SendGrid key", join("SG", ".", fill(22, "s"), ".", fill(43, "t"))),
+  token("Vercel token", join("vc", "p_", fill(24, "v"))),
+  token("Supabase access token", join("sb", "p_", "0123456789abcdef0123456789")),
+  token("Supabase secret key", join("sb_", "secret_", fill(30, "s"))),
+  token("Cloudflare token", join("cf", "ut_", fill(40, "c"))),
+  token("Linear key", join("lin_", "api_", fill(40, "l"))),
+  token("Notion token", join("sec", "ret_", fill(43, "n"))),
+  token("Groq key", join("gs", "k_", fill(52, "g"))),
+  token("Docker Hub token", join("dckr_", "pat_", fill(27, "d"))),
+  token("DigitalOcean token", join("do", "p_v1_", fill(64, "0"))),
+  token("Telegram bot token", join("123456789", ":", fill(35, "T"))),
+  inLine("Discord webhook URL", join("https://discord.com/api/webhooks/", "123456789012345678", "/", fill(60, "d")), join("123456789012345678", "/", fill(60, "d"))),
+  inLine("Cookie header", join("Cookie: ", "session=abc123def456ghi789", "; theme=dark"), "abc123def456ghi789"),
+  inLine("DB_PWD assignment", join("DB_PWD=", "Zx9kQ2mV7pL3"), "Zx9kQ2mV7pL3"),
+  token("GitHub PAT", join("gh", "p_", fill(36)), true),
+  token("Anthropic key", join("sk", "-ant-", "api03-", fill(40)), true),
+  token("AWS access key id", join("AK", "IA", fill(16, "A")), true),
+  inLine("API_KEY assignment", join("API_KEY=", "longvalue1234"), "longvalue1234", true),
+  inLine("quoted JSON secret", join('"client_secret": "', "abcdef123", '"'), "abcdef123", true),
+  inLine("DB_PASSWORD assignment", join("DB_PASSWORD=", "longvalue1"), "longvalue1", true),
+  inLine("a plain-word password", join("DB_PASSWORD=", "correcthorsebattery"), "correcthorsebattery", true),
+  inLine("a capitalised password", join("DB_PASSWORD=", "CorrectHorse"), "CorrectHorse", true),
+  inLine("a short password", join("DB_PASSWORD=", "abc123"), "abc123", true),
+  inLine("a passphrase with dashes", join("SECRET=", "correct-horse-battery-staple"), "correct-horse-battery-staple", true),
+  inLine("a default password", join("POSTGRES_PASSWORD=", "postgres"), "=postgres", true),
+  inLine("a password with dots", join("ADMIN_PASSWORD=", "my.secret.pass99"), "my.secret.pass99", true),
+  inLine("a password with dots and digits", join("DB_PASSWORD=", "Tr0ub4dor.and3x"), "Tr0ub4dor.and3x", true),
+  inLine("a password starting with $", join("DB_PASSWORD=", "$ecret99pass"), "$ecret99pass", true),
+  inLine("an exported password with brackets", join("export DB_PASSWORD=", "p@ss(word)1234"), "p@ss(word)1234", true),
+  inLine("a letters-only API key", join("API_KEY=", "abcdefghijklmnop"), "abcdefghijklmnop", true),
+  inLine("a digits-only API token", join("API_TOKEN=", "1234567890123456"), "1234567890123456", true),
+  inLine("a YAML password", join("password: ", "correcthorsebattery"), "correcthorsebattery", true),
+  inLine("a DB_PASS assignment", join("DB_PASS=", "hunter2secret99"), "hunter2secret99"),
+  inLine("a capitalised password with digits", join("password: ", "CorrectHorse99"), "CorrectHorse99", true),
+  inLine("a password like a type name", join("password: ", "Password123"), "Password123", true),
+  inLine("a camelCase password with digits", join("password: ", "hunterTwo22"), "hunterTwo22", true),
+  inLine("a digits-only password", join("password: ", "12345678"), "12345678", true),
+  inLine("a dotted password", join("password: ", "my.secret.pass99"), "my.secret.pass99", true),
+  inLine("a password starting with a dollar", join("password: ", "$", "ecret99"), join("$", "ecret99"), true),
+  inLine("a glued password assignment", join("password=", "Summer2024"), "Summer2024", true),
+  inLine("a spaced password assignment", join("password = ", "Summer2024"), "Summer2024", true),
+  inLine("a mixed-case token", join("token=", "abcDEF123456"), "abcDEF123456", true),
+  inLine("a compose DB_PASSWORD", join("DB_PASSWORD: ", "Summer2024"), "Summer2024", true),
+  inLine("a compose POSTGRES_PASSWORD", join("POSTGRES_PASSWORD: ", "Postgres1"), "Postgres1", true),
+  inLine("a default inside a reference", join("DB_PASSWORD=", "$", "{X:-hunter2}"), join("$", "{X:-hunter2}"), true),
+  inLine("a long mixed-case key glued to =", join("apiKey=", "AbCdEfGhIjKlMnOpQrStUvWx"), "AbCdEfGhIjKlMnOpQrStUvWx", true),
+  plain("token from a call", "const token = getToken();"),
+  plain("a limit named maxTokens", "maxTokens: 200000,"),
+  plain("a password type", "password: string;"),
+  plain("a zod schema", "apiKey: z.string(),"),
+  plain("a member access", "const apiKey = config.apiKey;"),
+  plain("an env reference", "export TOKEN=$GITHUB_TOKEN"),
+  plain("a command substitution", "SECRET=$(cat secret.txt)"),
+  plain("an optional type", "token?: string | null;"),
+  plain("a plain number", "tokenCount = 1048576"),
+  plain("prose about a token", "the auth flow and the token refresh"),
+  plain("a SKU is not a key", "SKU-12345 and key-value pairs"),
+  plain("a clock is not a bot token", "at 12:34:56 on 2026-12-24"),
+  plain("a typed array", "token: Uint8Array;"),
+  plain("a camelCase variable", "const token = accessToken;"),
+  plain("BYPASS is not PASS", "BYPASS=1 COMPASS=north PASSED=true"),
+  plain("an exported reference", join("export DB_PASSWORD=", "$", "{DB_PASSWORD}")),
+  plain("a generic type", "token: Promise<string>"),
+  plain("a union type", "token: string | null"),
+  plain("a counting call", "tokens = countTokens(x)"),
+  plain("a member access named secret", "const secretName = props.name"),
+  plain("a token limit", "tokenLimit=5000"),
+  plain("an object type", "type Token = { id: string }"),
+  plain("an array literal", "const secrets = [first, second];")
+];
+var RULES = buildSecretRules({
+  secret: "[REDACTED]",
+  key: "[REDACTED]",
+  jwt: "[REDACTED jwt]",
+  pemPrefix: "[REDACTED $1]"
+});
 var CONTROL_TOOL_LIMITS = {
   TITLE_MAX: 160,
   PROMPT_MAX: 30000,
@@ -1367,7 +1605,7 @@ var BOARD_TOOLS = [
   {
     name: "list_reviews",
     title: "List cards",
-    description: "Cards on a board, in the order the board draws them. Filter by lane, category, tag or priority. Archived cards are excluded unless asked for. Each card's `stale` is `{ since, lastAgent }` for in-progress work no agent has touched for over 2 hours, else null.",
+    description: "Cards on a board, in the order the board draws them. By default one short row per card (id, taskId, title, columnKey, categoryKey, tags, priority, checklistProgress, stale, updatedAt): use it to find or pick a card, then get_review the one you need. Pass `include_body: true` only when you must read every card's body and checklist in one call (long). Pass `query` to search title, body and checklist (archived cards only with include_archived); each row then carries a short `match` snippet. Filter by lane, category, tag or priority. Archived cards are excluded unless asked for. Each card's `stale` is `{ since, lastAgent }` for in-progress work no agent has touched for over 2 hours, else null.",
     readOnly: true,
     properties: {
       board_id: BOARD_ID,
@@ -1382,6 +1620,14 @@ var BOARD_TOOLS = [
         type: "string",
         description: "Exact task id such as BE-07 — matched on the field, not the title"
       },
+      query: {
+        type: "string",
+        description: "Text to find in a card's title, body or checklist; rows then carry `match`"
+      },
+      include_body: {
+        type: "boolean",
+        description: "Return each card in full (body, checklist, streams) instead of a short row"
+      },
       include_archived: { type: "boolean" },
       limit: { type: "integer", minimum: 1, maximum: 200 }
     },
@@ -1390,11 +1636,19 @@ var BOARD_TOOLS = [
   {
     name: "get_review",
     title: "Get a card",
-    description: "One card with its checklist, tags, assignees, links and `streams`, plus the latest `checkpoint` another agent left on it (or null) and `dispatch` — the card's run plan, `{ waves, briefs }`, or null when it has no streams. With a dispatch you are the lead: run it wave by wave, handing each stream's sub-agent its brief verbatim. `item.stale` is `{ since, lastAgent }` when the card sits in progress with no agent activity for over 2 hours (or null): resume it from its checkpoint. `card` takes either the card's id or its task id (e.g. BE-07).",
+    description: "One card with its checklist, tags, assignees, links and `streams`, plus the latest `checkpoint` another agent left on it (or null) and `dispatch` — the card's run plan, `{ waves, briefs }`, or null when it has no streams. With a dispatch you are the lead: run it wave by wave, handing each stream's sub-agent its brief verbatim. `item.stale` is `{ since, lastAgent }` when the card sits in progress with no agent activity for over 2 hours (or null): resume it from its checkpoint. `card` takes either the card's id or its task id (e.g. BE-07). Without `sections` and `items` the answer is the whole card: do that when you start or resume a card, so no decision, verify item or checkpoint is missed. To re-read only a part (e.g. one box's text before ticking it), pass `sections` (any of body, decisions, verify, checkpoint, dispatch) and/or `items` (checklist keys, e.g. [\"D3\"]): the answer is then `card` (id, taskId, columnKey, revision) and just those parts.",
     readOnly: true,
     properties: {
       board_id: BOARD_ID,
-      card: CARD
+      card: CARD,
+      sections: {
+        type: "string[]",
+        description: "Only these parts of the card: body | decisions | verify | checkpoint | dispatch. Omit for the whole card"
+      },
+      items: {
+        type: "string[]",
+        description: 'Only these checklist items, by key, e.g. ["D3", "V2"]. Omit for the whole card'
+      }
     },
     required: ["board_id", "card"]
   },
@@ -1481,7 +1735,7 @@ var BOARD_TOOLS = [
   {
     name: "set_status",
     title: "Set a card's lane",
-    description: "Move a card to another lane — the board's status columns. Use list_boards then list_reviews to see the lane keys this board has. Finished, verified work goes to the review lane, not done. Review and done refuse a card while a verify item you ticked lacks passing `evidence` (toggle_item). Moving into review may return `retro` signals: propose lessons and ask the user before writing any. Answers with the card in one line (plus `retro` if any), not the whole card: get_review has the rest.",
+    description: "Move a card to another lane — the board's status columns. Use list_boards then list_reviews to see the lane keys this board has. Finished, verified work goes to the review lane, not done. Review and done refuse a card while a verify item you ticked lacks passing `evidence` (toggle_item). Moving into review never blocks on unticked boxes, but the answer lists them as `unproven` (verify items still unticked, `{ key, text }`): name them in your handoff to the user. It may also return `retro` signals: propose lessons and ask the user before writing any. Answers with the card in one line (plus `unproven` and `retro` if any), not the whole card: get_review has the rest.",
     readOnly: false,
     properties: {
       board_id: BOARD_ID,
@@ -1624,6 +1878,14 @@ var BOARD_TOOLS = [
     required: ["board_id", "card"]
   }
 ];
+var GET_REVIEW_SECTIONS = [
+  "body",
+  "decisions",
+  "verify",
+  "checkpoint",
+  "dispatch"
+];
+var LIST_MATCH_MAX = 120;
 var KIT_TOOL_LIMITS = {
   find_files: { default: 50, max: 200 },
   search_text: { default: 50, max: 200 },
@@ -1745,9 +2007,9 @@ var FIND_BOARD = "Every tool needs a board_id and there is no default. A convers
 var NO_BOARD = "None: list_boards without repo and ask which board this repo belongs to, " + "offering also a new one (suggest `owner/name` from the remote); then " + "link_repo their pick, or create_board only if they asked. Linking a board " + "that has another repo MOVES the link. Several, or no remote: ask. Never " + "pick a board by its name. ";
 var NEW_CARD = "Before create_review, read board_summary and reuse its categories and " + "tags (the category mints the task id; never invent one). Every " + "create_review passes category, 1-3 tags and priority (high: blockers, " + "release prerequisites; medium: planned work; low: polish). Body: context, " + "out of scope, files touched. Checklist: decisions the user approves, " + "verify steps that prove the work; a pick-ONE choice is boxes sharing a " + "`group`, the recommendation marked. ";
 var REVIEW_GATE = "Behavior-changing work starts only once every decision is ticked; " + "read-only requests, obvious one-file fixes and work whose exact shape the " + "user gave need no card. toggle_item ticks boxes and notes (a verify tick " + "sends evidence: the command and whether it passed), update_review edits " + "metadata, set_status moves lanes. ";
-var CHECKPOINT_FLOW = "While working a card, call checkpoint after each item you finish and " + "before you stop. To resume: get_review and read its checkpoint; if " + "checkpoint.git.wipRef is set and this is not the checkout it came from " + "(another host, a fresh clone, a sandbox), check out checkpoint.git.head " + "and `git fetch origin <wipRef> && git cherry-pick --no-commit FETCH_HEAD " + "&& git reset`. Re-run every check it claims passed, then continue from " + "nextStep. ";
+var CHECKPOINT_FLOW = "While working a card, call checkpoint after each item you finish and " + "before you stop. To resume: get_review and read its checkpoint; if " + "checkpoint.git.wipRef is set and this is not the checkout it came from " + "(another host, a fresh clone, a sandbox), check out checkpoint.git.head " + "and `git fetch origin <wipRef> && git cherry-pick --no-commit FETCH_HEAD " + "&& git reset`. Re-run every check it claims passed, then continue from " + "nextStep. Read the whole card to resume, never a slice. ";
 var STALE = "A card with `stale` set was left mid-task: resume it from its checkpoint " + "rather than opening a duplicate. ";
-var HAND_OFF = "Finished, verified work goes to the review-role lane via set_status; only " + "a human moves it to done. A card sent back carries changesRequested.reason " + "in get_review: read it first. When set_status returns retro, propose at " + "most 3 lessons and ask before writing any. ";
+var HAND_OFF = "Finished, verified work goes to the review-role lane via set_status; only " + "a human moves it to done. A card sent back carries changesRequested.reason " + "in get_review: read it first. When set_status lists unproven items, name " + "them in your handoff. When it returns retro, propose at " + "most 3 lessons and ask before writing any. ";
 var STREAMS_FLOW = "A card with streams comes back from get_review with `dispatch: { waves, " + "briefs }`, and you are its lead. Run it wave by wave: spawn every stream " + "of a wave at once, one sub-agent per stream, each in its own git worktree " + "from the current HEAD (in the shared checkout when its isolation is " + "shared), and hand each one `dispatch.briefs[key]` verbatim. No " + "sub-agents? Run the streams yourself, one by one, in wave order. " + "Sub-agents never call Lanework and never commit. After each wave, merge " + "each worktree into the main checkout, revert anything outside the " + "stream's `owns`, re-run the stream's checks, tick its verify items, and " + "call checkpoint once for the wave. After the last wave, run the untagged " + "verify items. On resume, re-dispatch only the streams whose verify items " + "are not all ticked. A card without streams (dispatch: null) works as " + "before: one agent, end to end.";
 var WRITE_STREAMS = "Split a card into streams only when it touches two or more independent " + "write areas: each has a key (W0…), goal, role, exact `owns` paths no " + "other stream in its wave owns, and a verify item tagged with its key; " + "shared types go in a W0 the others depend on; at most 4 per wave. ";
 var REVIEW_FLOW = "To review a card with the user in the CLI: get_review it, then ask the " + "user with your option picker (AskUserQuestion) if you have one. Each " + "pick-ONE group (boxes sharing a `group`) is one single-select question, " + "its options the group's boxes, the one marked (Recommended) first. Gather " + "the ungrouped decisions into multi-select questions of up to 4 boxes " + "each. At most 4 questions per turn — ask again for the rest. A group with " + "more than 4 options cannot fit: say so and send the user to the app for " + "that group. Then call review_card ONCE with exactly what the user picked: " + "a picked box checked: true, an offered but unpicked ungrouped box " + "checked: false, and anything they typed under Other as that box's note. " + "Never tick a decision the user did not pick; only a plain instruction in " + "chat (e.g. 'tick the recommended ones') stands in for the picker. " + "review_card does not move the card, and work starts only once it answers " + "ready: true.";
@@ -1762,7 +2024,7 @@ var ROLE_WORKER_TOOLS = [
   "toggle_item",
   "set_status"
 ];
-var ROLE_WORKER_INSTRUCTIONS = "lanework is a Kanban board; you are working one card on it, with the " + "board_id and card you were given when this session started. Call " + "get_review first. A card still in todo with decisions unticked is not " + "yours to start: stop and say it needs review. A card sent back carries " + "changesRequested.reason: read it first. A checkpoint means resume: " + "re-run every check it claims passed, then continue from nextStep. " + "Tick boxes with toggle_item only for what you verified yourself; a " + "verify tick sends evidence (the command and whether it passed). Call " + "checkpoint after each item you finish and before you stop. Verified " + "work goes to the review-role lane via set_status, never to done: only " + "a human moves it there. When set_status returns retro, propose at most " + "3 lessons and ask before writing any.";
+var ROLE_WORKER_INSTRUCTIONS = "lanework is a Kanban board; you are working one card on it, with the " + "board_id and card you were given when this session started. Call " + "get_review first. A card still in todo with decisions unticked is not " + "yours to start: stop and say it needs review. A card sent back carries " + "changesRequested.reason: read it first. A checkpoint means resume: " + "re-run every check it claims passed, then continue from nextStep. " + "Read the whole card to resume, never a slice. " + "Tick boxes with toggle_item only for what you verified yourself; a " + "verify tick sends evidence (the command and whether it passed). Call " + "checkpoint after each item you finish and before you stop. Verified " + "work goes to the review-role lane via set_status, never to done: only " + "a human moves it there. When set_status lists unproven items, name them " + "in your handoff. When it returns retro, propose at most 3 lessons and " + "ask before writing any.";
 var str2 = { kind: "string" };
 var num = { kind: "number" };
 var bool2 = { kind: "boolean" };
@@ -1775,6 +2037,7 @@ var obj2 = (fields) => ({
   kind: "object",
   fields
 });
+var anyOf = (...options) => ({ kind: "anyOf", options });
 var oneOf2 = (...values) => ({ kind: "enum", values });
 var PRIORITY2 = nullable2(oneOf2("low", "medium", "high"));
 var COLUMN_ROLE = nullable2(oneOf2("intake", "start", "active", "review", "done", "archive"));
@@ -1838,7 +2101,22 @@ var CARD_FIELDS = {
   stale: optional(nullable2(any)),
   changesRequested: optional(nullable2(any))
 };
-var CARD2 = obj2(CARD_FIELDS);
+var CARD_ROW = obj2({
+  id: optional(str2),
+  taskId: nullable2(str2),
+  title: str2,
+  columnKey: str2,
+  categoryKey: nullable2(str2),
+  tags: list2(str2),
+  priority: PRIORITY2,
+  checklistProgress: obj2({ done: num, total: num }),
+  stale: nullable2(any),
+  updatedAt: nullable2(str2),
+  archivedAt: nullable2(str2),
+  changesRequested: nullable2(any),
+  match: optional(str2)
+});
+var CARD_WITH_MATCH = obj2({ ...CARD_FIELDS, match: optional(str2) });
 var DETAIL_FIELDS = {
   ...CARD_FIELDS,
   checklist: list2(CHECKLIST_ITEM),
@@ -1872,6 +2150,10 @@ var CHECKPOINT_FIELDS = {
     diffStat: nullable2(str2)
   }))
 };
+var LATEST_CHECKPOINT = obj2({
+  ...CHECKPOINT_FIELDS,
+  nextStepFrom: nullable2(obj2({ id: str2, agent: str2, createdAt: str2 }))
+});
 var CARD_REF_FIELDS = {
   id: str2,
   taskId: nullable2(str2),
@@ -1906,19 +2188,34 @@ var BOARD_TOOL_OUTPUT_SHAPES = {
     tags: obj2({ max: num, allowed: list2(str2) }),
     labels: list2(obj2({ tag: str2, name: str2, tone: str2 }))
   }),
-  list_reviews: obj2({
-    items: list2(CARD2),
+  list_reviews: anyOf(obj2({
+    items: list2(CARD_ROW),
     head: num,
     columns: list2(obj2({ key: str2, name: str2, role: COLUMN_ROLE }))
-  }),
-  get_review: obj2({
+  }), obj2({
+    items: list2(CARD_WITH_MATCH),
+    head: num,
+    columns: list2(obj2({ key: str2, name: str2, role: COLUMN_ROLE }))
+  })),
+  get_review: anyOf(obj2({
     item: CARD_DETAIL_NO_DISPATCH,
-    checkpoint: nullable2(obj2({
-      ...CHECKPOINT_FIELDS,
-      nextStepFrom: nullable2(obj2({ id: str2, agent: str2, createdAt: str2 }))
-    })),
+    checkpoint: nullable2(LATEST_CHECKPOINT),
     dispatch: nullable2(DISPATCH)
-  }),
+  }), obj2({
+    card: obj2({
+      id: str2,
+      taskId: nullable2(str2),
+      columnKey: str2,
+      revision: num
+    }),
+    body: optional(str2),
+    decisions: optional(list2(CHECKLIST_ITEM)),
+    verify: optional(list2(CHECKLIST_ITEM)),
+    checkpoint: optional(nullable2(LATEST_CHECKPOINT)),
+    dispatch: optional(nullable2(DISPATCH)),
+    items: optional(list2(CHECKLIST_ITEM)),
+    missing: optional(list2(str2))
+  })),
   create_review: obj2({ card: CARD_ACK }),
   update_review: obj2({ card: CARD_ACK }),
   toggle_item: obj2({
@@ -1935,6 +2232,7 @@ var BOARD_TOOL_OUTPUT_SHAPES = {
   }),
   set_status: obj2({
     card: CARD_ACK,
+    unproven: optional(list2(obj2({ key: str2, text: str2 }))),
     retro: optional(obj2({ signals: list2(any), ask: str2 }))
   }),
   delete_review: obj2({ archived: str2, seq: nullable2(num) }),
@@ -1994,6 +2292,9 @@ function toolInputSchema(shape) {
     additionalProperties: false
   };
 }
+
+// apps/desktop/shared/dash.ts
+var DASH_MACHINES_URL = "https://dash.lanework.dev/machines";
 
 // apps/desktop/shared/secret-files.ts
 var SECRET_FILES = [
@@ -2184,7 +2485,7 @@ function runInLoginShell(script, options) {
       exited();
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", abort);
-      resolve({ stdout, stderr, code });
+      resolve({ stdout, stderr, code, started: child.pid !== undefined });
     };
     const timer = setTimeout(() => {
       kill();
@@ -2693,9 +2994,9 @@ async function decide(folder) {
 
 // apps/desktop/electron/hook/cli.ts
 var import_node_child_process5 = require("node:child_process");
-var import_node_fs3 = require("node:fs");
+var import_node_fs4 = require("node:fs");
 var import_node_os6 = require("node:os");
-var import_node_path7 = require("node:path");
+var import_node_path8 = require("node:path");
 
 // apps/desktop/electron/main/auth/client.ts
 var import_node_os3 = require("node:os");
@@ -3125,6 +3426,87 @@ function normalizeRepo(remote) {
 function formatTaskId(category, seq) {
   return category.format.replace("{prefix}", category.prefix).replace("{seq}", String(seq).padStart(category.pad, "0"));
 }
+// apps/desktop/electron/local-store/backup.ts
+var import_node_fs = require("node:fs");
+var import_node_path5 = require("node:path");
+var BACKUPS_KEPT = 2;
+
+class DatabaseDamagedError extends Error {
+  file;
+  detail;
+  backup;
+  constructor(file, detail, backup) {
+    super(`${file} is damaged (${detail}). Lanework left it as it is and did not start on an empty database in its place. ${backup ? `The newest backup is ${backup}: quit Lanework, move the damaged file away, along with its ${file}-wal and ${file}-shm if they are there, and copy the backup in its place.` : "There is no backup of it."}`);
+    this.file = file;
+    this.detail = detail;
+    this.backup = backup;
+    this.name = "DatabaseDamagedError";
+  }
+}
+var pad = (value, width = 2) => String(value).padStart(width, "0");
+function stamp(now) {
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${pad(now.getMilliseconds(), 3)}`;
+}
+function fileOf(db) {
+  const rows = db.prepare("PRAGMA database_list").all();
+  const main = rows.find((row) => row.name === "main");
+  const file = typeof main?.file === "string" ? main.file : "";
+  return file || null;
+}
+function backupsOf(file) {
+  const dir = import_node_path5.dirname(file);
+  const prefix = `${import_node_path5.basename(file)}.backup-`;
+  let names;
+  try {
+    names = import_node_fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names.filter((name) => name.startsWith(prefix)).sort().reverse().map((name) => import_node_path5.join(dir, name));
+}
+function problems(db) {
+  const rows = db.prepare("PRAGMA quick_check").all();
+  const lines = rows.map((row) => String(Object.values(row)[0] ?? "")).filter((line) => line && line !== "ok");
+  return lines.slice(0, 3);
+}
+function guardMigration(db, from, now = new Date) {
+  if (from <= 0)
+    return;
+  const file = fileOf(db);
+  if (!file)
+    return;
+  let found;
+  try {
+    found = problems(db);
+  } catch (error) {
+    found = [error instanceof Error ? error.message : String(error)];
+  }
+  if (found.length)
+    throw new DatabaseDamagedError(file, `quick_check: ${found.join("; ")}`, backupsOf(file)[0] ?? null);
+  let target = `${file}.backup-${stamp(now)}-v${from}`;
+  for (let n = 2;import_node_fs.existsSync(target); n += 1)
+    target = `${file}.backup-${stamp(now)}-v${from}-${n}`;
+  try {
+    db.prepare("VACUUM INTO ?").run(target);
+    import_node_fs.chmodSync(target, 384);
+  } catch (error) {
+    throw new Error(`Could not back up ${file} before updating it (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`);
+  }
+  for (const old of backupsOf(file).slice(BACKUPS_KEPT)) {
+    try {
+      import_node_fs.unlinkSync(old);
+    } catch {}
+  }
+}
+function explainOpenError(file, error) {
+  if (error instanceof DatabaseDamagedError || file === ":memory:")
+    return error;
+  const message = error instanceof Error ? error.message : String(error);
+  if (/not a database|malformed|corrupt|disk image/i.test(message))
+    return new DatabaseDamagedError(file, message, backupsOf(file)[0] ?? null);
+  return error;
+}
+
 // apps/desktop/electron/local-store/schema.ts
 var MIGRATIONS = [
   `
@@ -3223,6 +3605,9 @@ function userVersion(db) {
 function migrate(db) {
   if (userVersion(db) === SCHEMA_VERSION && hasColumns(db))
     return SCHEMA_VERSION;
+  const before = userVersion(db);
+  if (before > 0 && before < SCHEMA_VERSION)
+    guardMigration(db, before);
   db.exec("BEGIN IMMEDIATE");
   try {
     const from = userVersion(db);
@@ -3241,8 +3626,8 @@ function migrate(db) {
   return SCHEMA_VERSION;
 }
 // apps/desktop/electron/local-store/store.ts
-var import_node_fs = require("node:fs");
-var import_node_path5 = require("node:path");
+var import_node_fs2 = require("node:fs");
+var import_node_path6 = require("node:path");
 
 // apps/desktop/electron/main/projects/review-defaults.ts
 var DEFAULT_COLUMNS = [
@@ -3502,48 +3887,123 @@ function streamWaves(streams) {
   return waves;
 }
 function list3(paths) {
-  return paths.length > 0 ? paths.map((path) => `- \`${path}\``).join(`
-`) : "- (none)";
+  return paths.map((path) => `- \`${path}\``).join(`
+`);
+}
+var MAX_DECISIONS_CHARS = 3000;
+function extractOutOfScope(body) {
+  if (!body)
+    return null;
+  const lines = body.split(/\r?\n/);
+  let inFence = false;
+  let start = -1;
+  for (let i = 0;i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line.trim()))
+      inFence = !inFence;
+    if (inFence)
+      continue;
+    if (/^##\s+out\s+of\s+scope\s*$/i.test(line.trim())) {
+      start = i + 1;
+      break;
+    }
+  }
+  if (start === -1)
+    return null;
+  const collected = [];
+  inFence = false;
+  for (let i = start;i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line.trim()))
+      inFence = !inFence;
+    if (!inFence && /^#{1,2}\s+/.test(line))
+      break;
+    collected.push(line);
+  }
+  const text = collected.join(`
+`).trim();
+  return text.length > 0 ? text : null;
+}
+function formatDecisionsSection(checklist) {
+  const approved = checklist.filter((item) => item.section === "decisions" && item.checked === true);
+  if (!approved.length)
+    return null;
+  const header = [
+    "## Decisions the user approved",
+    "These decisions are binding. If your goal conflicts with any of them, stop and report instead of overriding them."
+  ].join(`
+`);
+  const entries = approved.map((item) => `- ${item.key ? `${item.key}: ` : ""}${item.text}${item.note ? `
+  Note: ${item.note}` : ""}`);
+  const full = [header, ...entries].join(`
+`);
+  if (full.length <= MAX_DECISIONS_CHARS)
+    return full;
+  const keys = approved.map((item) => item.key ?? "(unkeyed)");
+  const omittedLine = (omitted) => `Omitted (over 3,000-char limit): ${omitted.join(", ")}. Ask the lead to paste the parts that matter.`;
+  const accepted = [];
+  for (let i = 0;i < entries.length; i++) {
+    const omitted = keys.slice(i + 1);
+    const candidate = [
+      header,
+      ...accepted,
+      entries[i],
+      ...omitted.length ? [omittedLine(omitted)] : []
+    ].join(`
+`);
+    if (candidate.length <= MAX_DECISIONS_CHARS)
+      accepted.push(entries[i]);
+    else
+      break;
+  }
+  const remaining = keys.slice(accepted.length);
+  return [
+    header,
+    ...accepted,
+    ...remaining.length ? [omittedLine(remaining)] : []
+  ].join(`
+`);
+}
+function streamBrief(card, stream, checklist) {
+  const id = card.taskId ? `${card.taskId} ` : "";
+  const verify = checklist.filter((item) => item.section === "verify" && item.stream === stream.key);
+  const decisionsSection = formatDecisionsSection(checklist);
+  const outOfScope = extractOutOfScope(card.body);
+  const readOnly = stream.role === "research";
+  const lines = [
+    `You are sub-agent for stream **${stream.key} (${stream.title})** of card **${id}"${card.title}"**.`,
+    "",
+    "## Goal",
+    stream.goal
+  ];
+  if (decisionsSection)
+    lines.push("", decisionsSection);
+  if (outOfScope)
+    lines.push("", "## Out of scope", outOfScope);
+  lines.push("", "## Where you work", stream.isolation === "worktree" ? "In your own git worktree, which the lead created for this stream. Do not touch any other checkout." : "In the shared checkout the lead is using. Other streams may be working there too.");
+  if (readOnly) {
+    lines.push("", "Read only: change no files. Your output is your report.");
+  } else {
+    lines.push("", "## You own", "Write ONLY inside these paths (a path ending in `/` is a directory):", list3(stream.owns), "", "If another file must change, do not change it: say so in your report.");
+  }
+  if (stream.reads.length)
+    lines.push("", "## Read first", list3(stream.reads));
+  if (stream.dependsOn.length) {
+    lines.push("", `Streams ${stream.dependsOn.join(", ")} finished before you started; their work is already in your checkout.`);
+  }
+  if (verify.length) {
+    lines.push("", "## Done means", ...verify.map((item) => `- ${item.key ? `${item.key}: ` : ""}${item.text}`));
+  }
+  lines.push("", "## Rules", "- Do not commit, push, or rewrite git history; the lead merges.", "- Do not tick checklist boxes; report what you verified and how.", "- Do not call the Lanework MCP.", stream.isolation === "worktree" ? "- You may run typecheck, build and the tests of your stream inside your worktree; the lead runs the gate and e2e after merging." : "- Do not run build, Playwright or the gate.", "", "## Report", "Files changed, commands run with pass/fail, what was skipped or not checked, and anything the next stream must know.");
+  return lines.join(`
+`);
 }
 function buildDispatch(card, streams, checklist) {
   if (streams.length === 0)
     return null;
-  const name = card.taskId ? `${card.taskId} "${card.title}"` : `"${card.title}"`;
   const briefs = {};
-  for (const stream of streams) {
-    const verify = checklist.filter((item) => item.section === "verify" && item.stream === stream.key).map((item) => `- ${item.key}: ${item.text}`);
-    briefs[stream.key] = [
-      `You are sub-agent for stream **${stream.key} (${stream.title})** of card **${name}**.`,
-      "",
-      "## Goal",
-      stream.goal,
-      "",
-      "## Where you work",
-      stream.isolation === "shared" ? "In the shared checkout, read-only." : "In your own git worktree, which the lead created for this stream. Do not touch any other checkout.",
-      "",
-      "## You own",
-      "Write ONLY inside these paths (a path ending in `/` is a directory):",
-      list3(stream.owns),
-      "",
-      "If another file must change, do not change it: say so in your report.",
-      "",
-      "## Read first",
-      list3(stream.reads),
-      "",
-      "## Done means",
-      verify.length > 0 ? verify.join(`
-`) : "- (no verify items tagged to this stream)",
-      "",
-      "## Rules",
-      "- Do not commit, push, or rewrite git history; the lead merges.",
-      "- Do not tick checklist boxes; report what you verified and how.",
-      "- Do not call the Lanework MCP.",
-      "",
-      "## Report",
-      "Files changed, commands run with pass/fail, and anything the next stream must know."
-    ].join(`
-`);
-  }
+  for (const stream of streams)
+    briefs[stream.key] = streamBrief(card, stream, checklist);
   return { waves: streamWaves(streams), briefs };
 }
 var CHECKLIST_TEXT_MAX = 2000;
@@ -3643,7 +4103,11 @@ function normalizeCheckpoint(request) {
   return content;
 }
 function keepCheckpoints(list) {
-  return list.slice(0, CHECKPOINTS_KEPT);
+  const recent = list.slice(0, CHECKPOINTS_KEPT);
+  if (recent.some((entry) => entry.nextStep))
+    return recent;
+  const withStep = list.slice(CHECKPOINTS_KEPT).find((entry) => entry.nextStep);
+  return withStep ? [...recent, withStep] : recent;
 }
 function latestCheckpoint(list) {
   const newest = list[0];
@@ -3663,6 +4127,50 @@ function latestCheckpoint(list) {
       createdAt: older.createdAt
     }
   };
+}
+var MAX_QUERY_TERMS = 5;
+function queryTerms(query) {
+  return (query ?? "").trim().split(/\s+/).filter(Boolean).slice(0, MAX_QUERY_TERMS);
+}
+function snippetAround(text, term, max, prefix = "") {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const at = flat.toLowerCase().indexOf(term.toLowerCase());
+  if (at < 0)
+    return null;
+  const room = Math.max(1, max - prefix.length);
+  if (flat.length <= room)
+    return prefix + flat;
+  const span = Math.max(1, room - 2);
+  let start = Math.max(0, at - Math.floor((span - term.length) / 4));
+  if (start + span > flat.length)
+    start = Math.max(0, flat.length - span);
+  const end = Math.min(flat.length, start + span);
+  const out = `${prefix}${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
+  return out.slice(0, max);
+}
+function matchOf(card, checklist, terms, max) {
+  const has = (text, term) => text.toLowerCase().includes(term.toLowerCase());
+  const everywhere = terms.every((term) => has(card.title, term) || has(card.body, term) || checklist.some((item) => has(item.text, term)));
+  if (!everywhere)
+    return null;
+  for (const term of terms) {
+    const hit = snippetAround(card.title, term, max);
+    if (hit)
+      return { match: hit };
+  }
+  if (card.body)
+    for (const term of terms) {
+      const hit = snippetAround(card.body, term, max);
+      if (hit)
+        return { match: hit };
+    }
+  for (const item of checklist)
+    for (const term of terms) {
+      const hit = snippetAround(item.text, term, max, `${item.key}: `);
+      if (hit)
+        return { match: hit };
+    }
+  return { match: undefined };
 }
 function toCard(row) {
   const checklist = parseJson(row.checklist, []);
@@ -3762,7 +4270,7 @@ class SqlStore {
 // apps/desktop/electron/local-store/store.ts
 var DATA_FILE_NAME = "data.sqlite";
 function localStorePath() {
-  return import_node_path5.join(appHomeDir(), DATA_FILE_NAME);
+  return import_node_path6.join(appHomeDir(), DATA_FILE_NAME);
 }
 function defaultBoardConfig() {
   return {
@@ -4351,9 +4859,9 @@ function checkConfig(config) {
 function openLocalStore(options = {}) {
   const path = options.path ?? localStorePath();
   if (path !== ":memory:") {
-    import_node_fs.mkdirSync(import_node_path5.dirname(path), { recursive: true, mode: 448 });
-    if (!import_node_fs.existsSync(path))
-      import_node_fs.closeSync(import_node_fs.openSync(path, "a", 384));
+    import_node_fs2.mkdirSync(import_node_path6.dirname(path), { recursive: true, mode: 448 });
+    if (!import_node_fs2.existsSync(path))
+      import_node_fs2.closeSync(import_node_fs2.openSync(path, "a", 384));
   }
   const db = openDatabase(path);
   try {
@@ -4364,7 +4872,7 @@ function openLocalStore(options = {}) {
     migrate(db);
   } catch (error) {
     db.close();
-    throw error;
+    throw explainOpenError(path, error);
   }
   return new LocalStore(db, path);
 }
@@ -4709,6 +5217,59 @@ function cardAck(card) {
     total: card.checklistProgress.total
   };
 }
+var NOTES = new WeakMap;
+function notesOf(answer) {
+  return typeof answer === "object" && answer !== null ? NOTES.get(answer) ?? [] : [];
+}
+var CHECKPOINT_NOTE = "a record from another session; re-run its checks before relying on them";
+function formatAge(iso, now = Date.now()) {
+  const ms = Math.max(0, now - Date.parse(iso));
+  const s = Math.floor(ms / 1000);
+  if (Number.isNaN(s) || s < 60)
+    return "just now";
+  if (s < 3600)
+    return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400)
+    return `${Math.floor(s / 3600)} h ago`;
+  if (s < 7 * 86400)
+    return `${Math.floor(s / 86400)} d ago`;
+  return `${Math.floor(s / (7 * 86400))} w ago`;
+}
+function escapeClosingTags(text) {
+  return text.replace(/<\//g, "&lt;/");
+}
+function formatCheckpointLabel(checkpoint, now = Date.now()) {
+  const who = checkpoint.host ? `${checkpoint.agent} (${checkpoint.host})` : checkpoint.agent;
+  const age = formatAge(checkpoint.createdAt, now);
+  const body = escapeClosingTags(`Written by ${who}, ${age} — ${CHECKPOINT_NOTE}.`);
+  return `<checkpoint>${body}</checkpoint>`;
+}
+function labelled(answer, checkpoint) {
+  if (checkpoint)
+    NOTES.set(answer, [formatCheckpointLabel(checkpoint)]);
+  return answer;
+}
+function rowOf(card, match) {
+  return {
+    ...card.taskId === null ? { id: card.id } : {},
+    taskId: card.taskId,
+    title: card.title,
+    columnKey: card.columnKey,
+    categoryKey: card.categoryKey,
+    tags: card.tags,
+    priority: card.priority,
+    checklistProgress: card.checklistProgress,
+    stale: card.stale ?? null,
+    updatedAt: card.updatedAt ?? null,
+    archivedAt: card.archivedAt ?? null,
+    changesRequested: card.changesRequested ?? null,
+    ...match === undefined ? {} : { match }
+  };
+}
+var RETRO_ASK = "Propose at most 3 durable lessons from these signals. For each, prefer a " + "test or lint rule when one could catch it; otherwise one line in the " + "repo's AGENTS.md; nothing when the code already says it. If the lesson " + "was written down before and the mistake came back, propose a check " + "instead of more prose. Ask the user with a picker before writing any, " + "and write only what they pick.";
+function unprovenOf(checklist) {
+  return checklist.filter((box) => box.section === "verify" && !box.checkedAt).map(({ key, text }) => ({ key, text }));
+}
 var RUNS = {
   list_boards(args, { store }) {
     const remote = str4(args.repo);
@@ -4784,16 +5345,29 @@ var RUNS = {
     const board = boardOf(store, args.board_id);
     const order = columnOrder(board);
     const taskId = str4(args.task_id)?.toUpperCase();
-    const cards = store.listWorkItems(board.id, {
+    const terms = queryTerms(str4(args.query));
+    const listed = store.listWorkItems(board.id, {
       column: str4(args.column),
       category: str4(args.category),
       priority: str4(args.priority),
       tag: str4(args.tag),
       includeDeleted: args.include_archived === true
     }).filter((card) => !taskId || card.taskId === taskId).sort((a, b) => (order.get(a.columnKey)?.position ?? 999) - (order.get(b.columnKey)?.position ?? 999) || a.rank.localeCompare(b.rank) || a.id.localeCompare(b.id));
+    const matches = new Map;
+    const cards = terms.length ? listed.filter((card) => {
+      const checklist = store.getWorkItem(card.id, { project: board.id })?.checklist ?? [];
+      const hit = matchOf(card, checklist, terms, LIST_MATCH_MAX);
+      if (hit)
+        matches.set(card.id, hit.match);
+      return hit !== null;
+    }) : listed;
     const limit = typeof args.limit === "number" ? args.limit : 50;
+    const page = cards.slice(0, limit);
     return {
-      items: cards.slice(0, limit),
+      items: args.include_body === true ? page.map((card) => {
+        const match = matches.get(card.id);
+        return match === undefined ? card : { ...card, match };
+      }) : page.map((card) => rowOf(card, matches.get(card.id))),
       head: store.dataVersion(),
       columns: board.config.columns.map((column) => ({
         key: column.key,
@@ -4804,12 +5378,46 @@ var RUNS = {
   },
   get_review(args, { store }) {
     const board = boardOf(store, args.board_id);
+    const sections = args.sections ?? [];
+    const wanted = args.items ?? [];
+    const unknown = sections.filter((name) => !GET_REVIEW_SECTIONS.includes(name));
+    if (unknown.length)
+      fail("invalid", `unknown section ${unknown.join(", ")}. Sections are ${GET_REVIEW_SECTIONS.join(", ")}.`);
     const item = cardOf(store, board, args.card);
     const { latest } = store.listCheckpoints(item.id, {
       project: board.id
     });
     const { dispatch, ...card } = item;
-    return { item: card, checkpoint: latest, dispatch };
+    if (sections.length === 0 && wanted.length === 0)
+      return labelled({ item: card, checkpoint: latest, dispatch }, latest);
+    const asked = new Set(sections);
+    const part = {
+      card: {
+        id: item.id,
+        taskId: item.taskId,
+        columnKey: item.columnKey,
+        revision: item.revision
+      }
+    };
+    if (asked.has("body"))
+      part.body = item.body ?? "";
+    if (asked.has("decisions"))
+      part.decisions = item.checklist.filter((box) => box.section === "decisions");
+    if (asked.has("verify"))
+      part.verify = item.checklist.filter((box) => box.section === "verify");
+    if (asked.has("checkpoint"))
+      part.checkpoint = latest;
+    if (asked.has("dispatch"))
+      part.dispatch = dispatch;
+    if (wanted.length > 0) {
+      const byKey = new Map(item.checklist.map((box) => [box.key, box]));
+      const unique = [...new Set(wanted)];
+      part.items = unique.flatMap((key) => byKey.get(key) ?? []);
+      const missing = unique.filter((key) => !byKey.has(key));
+      if (missing.length > 0)
+        part.missing = missing;
+    }
+    return labelled(part, part.checkpoint);
   },
   create_review(args, { store }) {
     const board = boardOf(store, args.board_id);
@@ -4923,10 +5531,16 @@ var RUNS = {
   },
   set_status(args, { store }) {
     const board = boardOf(store, args.board_id);
+    const before = cardOf(store, board, args.card);
     const item = store.setStatus(String(args.card), String(args.status), {
       project: board.id
     });
-    return { card: cardAck(item) };
+    const intoReview = columnOrder(board).get(item.columnKey)?.role === "review" && before.columnKey !== item.columnKey;
+    const unproven = intoReview ? unprovenOf(item.checklist) : [];
+    return {
+      card: cardAck(item),
+      ...unproven.length > 0 ? { unproven } : {}
+    };
   },
   delete_review(args, { store }) {
     const board = boardOf(store, args.board_id);
@@ -5072,12 +5686,25 @@ class LocalMcpSession extends McpRpcSession {
     try {
       const result = tool.run(checkShape(tool, params.arguments), ctx);
       if (result instanceof Promise)
-        return result.then((value) => text(value), failed);
-      return text(result);
+        return result.then((value) => answer(value), failed);
+      return answer(result);
     } catch (error) {
       return failed(error);
     }
   }
+}
+function answer(value) {
+  const reply = text(value);
+  const notes = notesOf(value);
+  if (notes.length === 0)
+    return reply;
+  return {
+    ...reply,
+    content: [
+      ...reply.content,
+      ...notes.map((note) => ({ type: "text", text: note }))
+    ]
+  };
 }
 async function runLocalMcpServer(options = {}) {
   const store = openLocalStore({
@@ -5095,13 +5722,13 @@ async function runLocalMcpServer(options = {}) {
 // apps/desktop/electron/hook/credential.ts
 var import_node_child_process4 = require("node:child_process");
 var import_node_crypto4 = require("node:crypto");
-var import_node_fs2 = require("node:fs");
+var import_node_fs3 = require("node:fs");
 var import_node_os5 = require("node:os");
-var import_node_path6 = require("node:path");
+var import_node_path7 = require("node:path");
 var KEYCHAIN_SERVICE = "dev.lanework.checkpoint-hook";
 var SECURITY = "/usr/bin/security";
 function configDir() {
-  return import_node_path6.join(process.env.XDG_CONFIG_HOME || import_node_path6.join(import_node_os5.homedir(), ".config"), "lanework");
+  return import_node_path7.join(process.env.XDG_CONFIG_HOME || import_node_path7.join(import_node_os5.homedir(), ".config"), "lanework");
 }
 function originOf(api) {
   try {
@@ -5117,9 +5744,9 @@ function secretFile(api) {
     return null;
   const origin = originOf(api);
   if (origin === DEFAULT_API_ORIGIN)
-    return import_node_path6.join(configDir(), "credential");
+    return import_node_path7.join(configDir(), "credential");
   const key = import_node_crypto4.createHash("sha256").update(origin).digest("hex").slice(0, 16);
-  return import_node_path6.join(configDir(), `credential-${key}`);
+  return import_node_path7.join(configDir(), `credential-${key}`);
 }
 function credentialLocation(api) {
   return secretFile(api) ?? `macOS Keychain (${KEYCHAIN_SERVICE})`;
@@ -5140,7 +5767,7 @@ function readSecret(api) {
   const file = secretFile(api);
   if (file) {
     try {
-      return import_node_fs2.readFileSync(file, "utf8").trim() || null;
+      return import_node_fs3.readFileSync(file, "utf8").trim() || null;
     } catch {
       return null;
     }
@@ -5155,10 +5782,10 @@ function writeSecret(api, secret) {
   assertSafe("credential", secret);
   const file = secretFile(api);
   if (file) {
-    import_node_fs2.mkdirSync(import_node_path6.dirname(file), { recursive: true, mode: 448 });
-    import_node_fs2.writeFileSync(file, `${secret}
+    import_node_fs3.mkdirSync(import_node_path7.dirname(file), { recursive: true, mode: 448 });
+    import_node_fs3.writeFileSync(file, `${secret}
 `, { mode: 384 });
-    import_node_fs2.chmodSync(file, 384);
+    import_node_fs3.chmodSync(file, 384);
     return;
   }
   assertSafe("API address", api);
@@ -5171,7 +5798,7 @@ function writeSecret(api, secret) {
 function deleteSecret(api) {
   const file = secretFile(api);
   if (file) {
-    import_node_fs2.rmSync(file, { force: true });
+    import_node_fs3.rmSync(file, { force: true });
     return;
   }
   try {
@@ -5180,10 +5807,10 @@ function deleteSecret(api) {
 }
 
 // apps/desktop/electron/hook/cli.ts
-var pluginConfigPath = () => import_node_path7.join(configDir(), "hook.json");
+var pluginConfigPath = () => import_node_path8.join(configDir(), "hook.json");
 function readConfig() {
   try {
-    return JSON.parse(import_node_fs3.readFileSync(pluginConfigPath(), "utf8"));
+    return JSON.parse(import_node_fs4.readFileSync(pluginConfigPath(), "utf8"));
   } catch {
     return {};
   }
@@ -5236,8 +5863,8 @@ ${outcome()}`;
 async function startDeviceLogin(api, stateDir) {
   const { verifier, challenge } = pkcePair();
   const started = await startDevice(api, { challenge, facts: machineFacts() });
-  import_node_fs3.mkdirSync(stateDir, { recursive: true, mode: 448 });
-  const file = import_node_path7.join(stateDir, `device-${process.pid}-${Date.now()}.json`);
+  import_node_fs4.mkdirSync(stateDir, { recursive: true, mode: 448 });
+  const file = import_node_path8.join(stateDir, `device-${process.pid}-${Date.now()}.json`);
   const pending = {
     api,
     deviceCode: started.deviceCode,
@@ -5245,7 +5872,7 @@ async function startDeviceLogin(api, stateDir) {
     interval: started.interval,
     deadline: Date.now() + DEVICE_TTL_MS
   };
-  import_node_fs3.writeFileSync(file, JSON.stringify(pending), { mode: 384 });
+  import_node_fs4.writeFileSync(file, JSON.stringify(pending), { mode: 384 });
   import_node_child_process5.spawn(process.execPath, [process.argv[1] ?? "", "--plugin", "login-wait", file], { detached: true, stdio: "ignore" }).unref();
   console.log([
     `On any device, open ${started.verificationUri} and enter the code:`,
@@ -5260,16 +5887,16 @@ async function startDeviceLogin(api, stateDir) {
 async function waitForDeviceLogin(file, stateDir) {
   const note = (line) => {
     try {
-      import_node_fs3.mkdirSync(stateDir, { recursive: true, mode: 448 });
-      import_node_fs3.appendFileSync(import_node_path7.join(stateDir, "hook.log"), `${new Date().toISOString()} device sign-in: ${line}
+      import_node_fs4.mkdirSync(stateDir, { recursive: true, mode: 448 });
+      import_node_fs4.appendFileSync(import_node_path8.join(stateDir, "hook.log"), `${new Date().toISOString()} device sign-in: ${line}
 `, { mode: 384 });
     } catch {}
   };
   let pending;
   try {
-    pending = JSON.parse(import_node_fs3.readFileSync(file, "utf8"));
+    pending = JSON.parse(import_node_fs4.readFileSync(file, "utf8"));
   } finally {
-    import_node_fs3.rmSync(file, { force: true });
+    import_node_fs4.rmSync(file, { force: true });
   }
   let interval = pending.interval;
   while (Date.now() < pending.deadline) {
@@ -5315,7 +5942,7 @@ async function logout(api) {
     signal: AbortSignal.timeout(5000)
   }).then((res) => res.ok).catch(() => false);
   deleteSecret(api);
-  console.log(revoked ? "Signed out and revoked this machine." : `Signed out here. The control plane could not be reached — revoke this machine at ${api}/setup.`);
+  console.log(revoked ? "Signed out and revoked this machine." : `Signed out here. The control plane could not be reached — revoke this machine at ${DASH_MACHINES_URL}.`);
 }
 async function status(api, stateDir, desktopHook) {
   const secret = readSecret(api);
@@ -5330,10 +5957,10 @@ async function status(api, stateDir, desktopHook) {
   let last = "none yet";
   try {
     let best = null;
-    for (const name of import_node_fs3.readdirSync(stateDir)) {
+    for (const name of import_node_fs4.readdirSync(stateDir)) {
       if (!name.startsWith("session-"))
         continue;
-      const s = JSON.parse(import_node_fs3.readFileSync(import_node_path7.join(stateDir, name), "utf8"));
+      const s = JSON.parse(import_node_fs4.readFileSync(import_node_path8.join(stateDir, name), "utf8"));
       if (typeof s.at === "number" && s.taskId && (!best || s.at > best.at))
         best = { at: s.at, taskId: s.taskId };
     }
@@ -5350,7 +5977,7 @@ async function status(api, stateDir, desktopHook) {
     ...desktopHook ? [
       "Desktop app:      its hook is installed, so this plugin's hook stays quiet (one checkpoint per turn)"
     ] : [],
-    `Log:              ${import_node_path7.join(stateDir, "hook.log")}`
+    `Log:              ${import_node_path8.join(stateDir, "hook.log")}`
   ].join(`
 `));
 }
@@ -5375,8 +6002,8 @@ function config(key, value) {
     return;
   }
   const next = { ...readConfig(), [entry.field]: value === "on" };
-  import_node_fs3.mkdirSync(configDir(), { recursive: true, mode: 448 });
-  import_node_fs3.writeFileSync(pluginConfigPath(), `${JSON.stringify(next, null, 2)}
+  import_node_fs4.mkdirSync(configDir(), { recursive: true, mode: 448 });
+  import_node_fs4.writeFileSync(pluginConfigPath(), `${JSON.stringify(next, null, 2)}
 `, {
     mode: 384
   });
@@ -5384,12 +6011,89 @@ function config(key, value) {
   console.log(entry.field === "pushWipUntracked" && value === "on" && !next.pushWip ? `${said}
 Nothing is pushed until \`lanework config push-wip on\`.` : said);
 }
+function shellWords(line) {
+  const words = [];
+  let word = null;
+  let quoted = false;
+  for (let i = 0;i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === "'")
+        quoted = false;
+      else
+        word += c;
+    } else if (c === "'") {
+      quoted = true;
+      word ??= "";
+    } else if (c === "\\" && i + 1 < line.length) {
+      word = (word ?? "") + line[++i];
+    } else if (/\s/.test(c)) {
+      if (word !== null)
+        words.push(word);
+      word = null;
+    } else {
+      word = (word ?? "") + c;
+    }
+  }
+  if (word !== null)
+    words.push(word);
+  return words;
+}
+var isRunnable = (path) => {
+  try {
+    import_node_fs4.accessSync(path, import_node_fs4.constants.X_OK);
+    return import_node_fs4.statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+function commandRuns(command) {
+  const words = shellWords(command);
+  const program = words.find((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+  if (!program || !isRunnable(program))
+    return false;
+  let text;
+  try {
+    text = import_node_fs4.readFileSync(program, "utf8");
+  } catch {
+    return true;
+  }
+  if (!text.startsWith("#!/bin/sh"))
+    return true;
+  const exec = text.split(`
+`).find((line) => line.startsWith("exec "));
+  if (!exec)
+    return true;
+  const [, bin, hook] = shellWords(exec);
+  return Boolean(bin && hook && isRunnable(bin) && import_node_fs4.existsSync(hook));
+}
+function hookCommands(settings) {
+  const hooks = settings?.hooks;
+  if (!hooks || typeof hooks !== "object")
+    return [];
+  const commands = [];
+  for (const groups of Object.values(hooks)) {
+    if (!Array.isArray(groups))
+      continue;
+    for (const group of groups) {
+      const entries = group?.hooks;
+      if (!Array.isArray(entries))
+        continue;
+      for (const entry of entries) {
+        const command = entry?.command;
+        if (typeof command === "string")
+          commands.push(command);
+      }
+    }
+  }
+  return commands;
+}
 function desktopHookInstalled() {
-  const settings = import_node_path7.join(process.env.CLAUDE_CONFIG_DIR || import_node_path7.join(import_node_os6.homedir(), ".claude"), "settings.json");
-  if (!import_node_fs3.existsSync(settings))
+  const settings = import_node_path8.join(process.env.CLAUDE_CONFIG_DIR || import_node_path8.join(import_node_os6.homedir(), ".claude"), "settings.json");
+  if (!import_node_fs4.existsSync(settings))
     return false;
   try {
-    return import_node_fs3.readFileSync(settings, "utf8").includes("lanework-checkpoint");
+    return hookCommands(JSON.parse(import_node_fs4.readFileSync(settings, "utf8"))).filter((command) => command.includes("lanework-checkpoint")).some(commandRuns);
   } catch {
     return false;
   }
@@ -5400,15 +6104,26 @@ function mcp() {
 
 // apps/desktop/electron/hook/compaction.ts
 var import_node_crypto5 = require("node:crypto");
-var import_node_fs4 = require("node:fs");
-var import_node_path8 = require("node:path");
+var import_node_fs5 = require("node:fs");
+var import_node_path9 = require("node:path");
 var COMPACT_WINDOW_MS = 15 * 60 * 1000;
 var REMINDABLE_ID = /^[A-Z][A-Z0-9]{0,9}-\d{1,6}$/;
 function isRemindableTaskId(taskId) {
   return REMINDABLE_ID.test(taskId);
 }
-function compactReminder(taskId) {
-  return `Lanework: the context was just compacted while you were working ${taskId}. Before continuing, call the lanework \`checkpoint\` tool for card ${taskId} with \`next_step\` (and a \`summary\` of where the work stands).`;
+var REMINDABLE_BOARD_ID = /^[A-Za-z0-9_-]{1,64}$/;
+var REMINDABLE_BOARD_NAME = /^[\p{L}\p{N} ._/-]{1,60}$/u;
+function remindableBoard(board) {
+  if (!board || !REMINDABLE_BOARD_ID.test(board.id))
+    return null;
+  const name = board.name?.trim();
+  return name && REMINDABLE_BOARD_NAME.test(name) ? { id: board.id, name } : { id: board.id };
+}
+var PRECOMPACT_INSTRUCTION = `When you write the summary, keep: the user's exact words and titles as they typed them; every standing "do not" rule; every open question; and the last tool result, saying whether it finished. Mark each check result (a build, typecheck, lint or test run) as "before compaction", so it is not taken as current.`;
+function compactReminder(taskId, board) {
+  const on = remindableBoard(board);
+  const boardText = on ? ` on board ${on.name ? `${on.name} (${on.id})` : on.id}` : "";
+  return `Lanework: the context was just compacted while you were working ${taskId}${boardText}. Before continuing, call the lanework \`checkpoint\` tool for card ${taskId} with \`next_step\` (and a \`summary\` of where the work stands). Re-run a check before you report its result: any result from before the compaction may be out of date.`;
 }
 function sessionStartOutput(context) {
   return JSON.stringify({
@@ -5420,35 +6135,45 @@ function sessionStartOutput(context) {
 }
 function markerFile(stateDir, sessionId) {
   const id = import_node_crypto5.createHash("sha256").update(sessionId).digest("hex");
-  return import_node_path8.join(stateDir, `compact-${id}.json`);
+  return import_node_path9.join(stateDir, `compact-${id}.json`);
 }
 function writeMarker(file, marker) {
-  import_node_fs4.writeFileSync(file, JSON.stringify(marker), { mode: 384 });
+  import_node_fs5.writeFileSync(file, JSON.stringify(marker), { mode: 384 });
 }
 function markCompaction(stateDir, sessionId) {
-  import_node_fs4.mkdirSync(stateDir, { recursive: true, mode: 448 });
+  import_node_fs5.mkdirSync(stateDir, { recursive: true, mode: 448 });
   writeMarker(markerFile(stateDir, sessionId), { at: Date.now() });
 }
 function noteCompactionCard(stateDir, sessionId, taskId) {
   const file = markerFile(stateDir, sessionId);
   let marker;
   try {
-    marker = JSON.parse(import_node_fs4.readFileSync(file, "utf8"));
+    marker = JSON.parse(import_node_fs5.readFileSync(file, "utf8"));
   } catch {
     return;
   }
   writeMarker(file, { ...marker, taskId });
 }
+function noteCompactionBoard(stateDir, sessionId, board) {
+  const file = markerFile(stateDir, sessionId);
+  let marker;
+  try {
+    marker = JSON.parse(import_node_fs5.readFileSync(file, "utf8"));
+  } catch {
+    return;
+  }
+  writeMarker(file, { ...marker, board });
+}
 function takeCompactionMarker(stateDir, sessionId) {
   const file = markerFile(stateDir, sessionId);
   const taken = `${file}.${process.pid}.taken`;
   try {
-    import_node_fs4.renameSync(file, taken);
+    import_node_fs5.renameSync(file, taken);
   } catch {
     return null;
   }
   try {
-    const marker = JSON.parse(import_node_fs4.readFileSync(taken, "utf8"));
+    const marker = JSON.parse(import_node_fs5.readFileSync(taken, "utf8"));
     if (typeof marker.at !== "number")
       return null;
     if (Date.now() - marker.at > COMPACT_WINDOW_MS)
@@ -5457,14 +6182,14 @@ function takeCompactionMarker(stateDir, sessionId) {
   } catch {
     return null;
   } finally {
-    import_node_fs4.rmSync(taken, { force: true });
+    import_node_fs5.rmSync(taken, { force: true });
   }
 }
 
 // apps/desktop/electron/hook/local-board.ts
-var import_node_fs5 = require("node:fs");
+var import_node_fs6 = require("node:fs");
 function localBoardFor(remote, path = localStorePath()) {
-  if (!import_node_fs5.existsSync(path))
+  if (!import_node_fs6.existsSync(path))
     return null;
   const store = openLocalStore({ path });
   try {
@@ -5480,6 +6205,39 @@ function localBoardFor(remote, path = localStorePath()) {
     throw error;
   }
 }
+function localBoardById(boardId, path = localStorePath()) {
+  if (!import_node_fs6.existsSync(path))
+    return null;
+  const store = openLocalStore({ path });
+  try {
+    const project = store.getProject(boardId);
+    if (!project || project.cloudId) {
+      store.close();
+      return null;
+    }
+    return { store, projectId: project.id };
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+}
+function movedBoardId(boardId, path = localStorePath()) {
+  if (!import_node_fs6.existsSync(path))
+    return null;
+  const store = openLocalStore({ path });
+  try {
+    const project = store.getProject(boardId);
+    return project?.cloudId ?? null;
+  } finally {
+    store.close();
+  }
+}
+function localBoardOnRepo(board, remote) {
+  return board.store.findProjectsByRepo(remote).some((project) => project.id === board.projectId);
+}
+function localBoardName(board) {
+  return board.store.getProject(board.projectId)?.name;
+}
 function writeLocalCheckpoint(board, taskId, body, agent) {
   return board.store.addCheckpoint(taskId, body, {
     project: board.projectId,
@@ -5487,73 +6245,19 @@ function writeLocalCheckpoint(board, taskId, body, agent) {
   }).id;
 }
 
-// apps/desktop/shared/redact-patterns.ts
-var SECRET_FLAG = /(--(?:password|passwd|pass|token|api-key|apikey|secret|client-secret|access-token|auth-token)(?:=|\s+))(["']?)(?!-)(?!\[REDACTED|••••)[^\s"']+/gi;
-function buildSecretRules(tokens) {
-  const S = tokens.secret;
-  const K = tokens.key ?? S;
-  const J = tokens.jwt ?? S;
-  const P = tokens.pemPrefix ?? `${S} $1`;
-  return [
-    [/-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?(?:-----END \1-----|$)/g, P],
-    [/\blw_(?:reg|mch|dev|code)_[A-Za-z0-9_-]+/g, K],
-    [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}/g, K],
-    [/\bwhsec_[A-Za-z0-9]{16,}/g, K],
-    [
-      /\b(?:sk|pk|rk)-(?:ant-|proj-|live-|test-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}/g,
-      K
-    ],
-    [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, K],
-    [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, K],
-    [/\bgl(?:pat|dt|rt|ptt|cbt|imt|oas|soat|ft|agent)-[A-Za-z0-9_-]{16,}/g, K],
-    [/\bnpm_[A-Za-z0-9]{20,}/g, K],
-    [/\bhf_[A-Za-z0-9]{20,}/g, K],
-    [/\bpypi-[A-Za-z0-9_-]{30,}/g, K],
-    [/\bxox[abposre]-[A-Za-z0-9-]{10,}/g, K],
-    [/\bxapp-[A-Za-z0-9-]{10,}/g, K],
-    [/\bhooks\.slack\.com\/services\/[A-Za-z0-9/_-]+/g, `hooks.slack.com/${S}`],
-    [/\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g, K],
-    [/\bAIza[0-9A-Za-z_-]{30,}/g, K],
-    [/\bya29\.[A-Za-z0-9_-]{20,}/g, K],
-    [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, J],
-    [
-      /\b(Bearer|Basic)\s+(?!\[REDACTED|••••)[A-Za-z0-9._~+/=-]{12,}/gi,
-      `$1 ${S}`
-    ],
-    [
-      /(\bAuthorization\s*[:=]\s*["']?(?:[A-Za-z]+\s+)?)(?!\[REDACTED|••••)[^\s"',;]{8,}/gi,
-      `$1${S}`
-    ],
-    [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi, `$1${S}@`],
-    [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]{16,}@/gi, `$1${S}@`],
-    [/((?:^|\s)(?:-u|--user)(?:=|\s*))(["']?)[^\s"':]+:[^\s"']+/g, `$1$2${S}`],
-    [
-      /(\b(?:docker|podman|nerdctl|helm)\s+(?:registry\s+)?login\b[^\n]*?\s-p\s*)(["']?)(?!-)[^\s"']+/g,
-      `$1$2${S}`
-    ],
-    [/(\bsshpass\s+(?:-\w+\s+)*?-p\s*)(["']?)(?!-)[^\s"']+/g, `$1$2${S}`],
-    [
-      /(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]*?\s-p)(["']?)(?![\s"'-])[^\s"']+/g,
-      `$1$2${S}`
-    ],
-    [SECRET_FLAG, `$1$2${S}`],
-    [
-      /\b([A-Za-z0-9_]*(?:api[_-]?key|secret|passw(?:or)?d|passphrase|token|credential|private[_-]?key|access[_-]?key|auth[_-]?key)[A-Za-z0-9_]*)(["']?\s*[:=]\s*["']?)(?!\[REDACTED|••••)[^\s"',;]{6,}/gi,
-      `$1$2${S}`
-    ]
-  ];
-}
-
 // apps/desktop/electron/hook/redact.ts
-var RULES = buildSecretRules({
+var RULES2 = buildSecretRules({
   secret: "[REDACTED]",
   key: "[REDACTED]",
   jwt: "[REDACTED jwt]",
   pemPrefix: "[REDACTED $1]"
 });
 function redact(input) {
+  return redactSecrets(stripPrivate(input, "[private]"));
+}
+function redactSecrets(input) {
   let out = input;
-  for (const [pattern, replacement] of RULES)
+  for (const [pattern, replacement] of RULES2)
     out = out.replace(pattern, replacement);
   return out;
 }
@@ -5596,7 +6300,7 @@ function hookConfig() {
   if (!file)
     return {};
   try {
-    return JSON.parse(import_node_fs6.readFileSync(file, "utf8"));
+    return JSON.parse(import_node_fs7.readFileSync(file, "utf8"));
   } catch {
     return {};
   }
@@ -5606,22 +6310,22 @@ var PUSH_WIP = ARGS.flags.has("push-wip") || HOOK_CONFIG.pushWip === true;
 var PUSH_WIP_UNTRACKED = ARGS.flags.has("push-wip-untracked") || HOOK_CONFIG.pushWipUntracked === true;
 var AGENT = ARGS.flags.get("agent") === "codex" ? "codex" : ARGS.flags.get("agent") === "opencode" ? "opencode" : "claude-code";
 var AGENT_NAME = AGENT === "codex" ? "Codex" : AGENT === "opencode" ? "OpenCode" : "Claude Code";
-var STATE_DIR = import_node_path9.join(import_node_os7.homedir(), ".cache", "lanework", "checkpoint");
-var LOG = import_node_path9.join(STATE_DIR, "hook.log");
+var STATE_DIR = import_node_path10.join(import_node_os7.homedir(), ".cache", "lanework", "checkpoint");
+var LOG = import_node_path10.join(STATE_DIR, "hook.log");
 var THIN_MS = 60000;
 var PUSH_TIMEOUT_MS = 30000;
 var HTTP_TIMEOUT_MS = 1e4;
 function log(message) {
   try {
-    import_node_fs6.mkdirSync(STATE_DIR, { recursive: true, mode: 448 });
-    if (import_node_fs6.existsSync(LOG)) {
-      const { size, mode } = import_node_fs6.statSync(LOG);
+    import_node_fs7.mkdirSync(STATE_DIR, { recursive: true, mode: 448 });
+    if (import_node_fs7.existsSync(LOG)) {
+      const { size, mode } = import_node_fs7.statSync(LOG);
       if (size > 512 * 1024)
-        import_node_fs6.rmSync(LOG);
+        import_node_fs7.rmSync(LOG);
       else if (mode & 63)
-        import_node_fs6.chmodSync(LOG, 384);
+        import_node_fs7.chmodSync(LOG, 384);
     }
-    import_node_fs6.appendFileSync(LOG, `${new Date().toISOString()} ${redact(message)}
+    import_node_fs7.appendFileSync(LOG, `${new Date().toISOString()} ${redact(message)}
 `, {
       mode: 384
     });
@@ -5648,33 +6352,71 @@ var sha256 = (s) => import_node_crypto6.createHash("sha256").update(s).digest("h
 function clip2(s, max) {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
+function clipTail(s, max) {
+  if (s.length <= max)
+    return s;
+  const from = s.length - (max - 1);
+  const nl = s.indexOf(`
+`, from);
+  const cut = nl !== -1 && nl - from < 200 ? nl + 1 : from;
+  return `…${s.slice(cut)}`;
+}
 function readJson(file, fallback) {
   try {
-    return JSON.parse(import_node_fs6.readFileSync(file, "utf8"));
+    return JSON.parse(import_node_fs7.readFileSync(file, "utf8"));
   } catch {
     return fallback;
   }
 }
 function writeJson(file, value) {
-  import_node_fs6.mkdirSync(STATE_DIR, { recursive: true, mode: 448 });
-  import_node_fs6.writeFileSync(file, JSON.stringify(value), { mode: 384 });
+  import_node_fs7.mkdirSync(STATE_DIR, { recursive: true, mode: 448 });
+  import_node_fs7.writeFileSync(file, JSON.stringify(value), { mode: 384 });
 }
 function repoPath(path, root) {
   const trimmed = path.trim();
   if (!trimmed)
     return null;
-  const rel = import_node_path9.isAbsolute(trimmed) ? import_node_path9.relative(root, trimmed) : trimmed;
-  if (!rel || import_node_path9.isAbsolute(rel) || rel.startsWith("..") || rel.startsWith("~"))
+  const rel = import_node_path10.isAbsolute(trimmed) ? import_node_path10.relative(root, trimmed) : trimmed;
+  if (!rel || import_node_path10.isAbsolute(rel) || rel.startsWith("..") || rel.startsWith("~"))
     return null;
   return rel;
 }
-function humanText(content) {
+function userText(content) {
   const raw = typeof content === "string" ? content : Array.isArray(content) ? content.filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text).join(`
 `) : "";
-  const text = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
-  if (!text || text.startsWith("<"))
+  return raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+}
+var CONDUCTOR_OPEN = "<lanework_conductor";
+var USER_REQUEST_OPEN = `<user_request>
+`;
+var USER_REQUEST_CLOSE = `
+</user_request>`;
+var HANDOFF_OPEN = "<lanework-handoff";
+var HANDOFF_MESSAGE = "User message:";
+function turnOf(content) {
+  const text = userText(content);
+  if (!text)
     return null;
-  return text;
+  if (text.startsWith(CONDUCTOR_OPEN)) {
+    const start = text.lastIndexOf(USER_REQUEST_OPEN);
+    const end = text.lastIndexOf(USER_REQUEST_CLOSE);
+    if (start !== -1 && end > start) {
+      const request = text.slice(start + USER_REQUEST_OPEN.length, end).trim();
+      if (request)
+        return { request };
+    }
+    return { request: null };
+  }
+  if (text.startsWith(HANDOFF_OPEN)) {
+    const at = text.lastIndexOf(HANDOFF_MESSAGE);
+    const request = at === -1 ? "" : text.slice(at + HANDOFF_MESSAGE.length).trim();
+    return { request: request || null };
+  }
+  if (text.startsWith("<lanework_"))
+    return { request: null };
+  if (text.startsWith("<"))
+    return null;
+  return { request: text };
 }
 function resultText(content) {
   if (typeof content === "string")
@@ -5687,7 +6429,23 @@ function resultText(content) {
 }
 var TASK_ID = /\b[A-Z]{2,5}-\d{1,5}\b/g;
 var NOT_TASK_ID = /^(?:UTF|SHA|ISO|RFC|HTTP|TLS|CVE|MD|AES|RSA|ES|ECMA)-/;
-function digest(transcript, root) {
+var CARD_WRITE_TOOLS = new Set([
+  "create_review",
+  "checkpoint",
+  "toggle_item",
+  "set_status",
+  "update_review",
+  "review_card"
+]);
+var BOARD_ID2 = /^[A-Za-z0-9_-]{1,64}$/;
+var boardIdOf = (value) => typeof value === "string" && BOARD_ID2.test(value) ? value : null;
+var isCardWrite = (tool) => CARD_WRITE_TOOLS.has(tool.replace(/^(?:mcp__)?lanework_{1,2}/, ""));
+function refused2(b) {
+  if (b.is_error === true)
+    return true;
+  return /^\s*\{\s*"error"\s*:/.test(resultText(b.content));
+}
+function digest(transcript, root, lastMessage = null) {
   const lines = [];
   for (const raw of transcript.split(`
 `)) {
@@ -5698,12 +6456,14 @@ function digest(transcript, root) {
     } catch {}
   }
   let mcpTaskId = null;
+  let mcpBoardId = null;
   let typedTaskId = null;
   let request = null;
   let replies = [];
   let previousReplies = [];
   const uses = new Map;
   const failed = new Map;
+  const writes = new Map;
   const files = [];
   const commandIds = [];
   for (const line of lines) {
@@ -5711,15 +6471,17 @@ function digest(transcript, root) {
       continue;
     const content = line.message?.content;
     if (line.type === "user") {
-      const typed = humanText(content);
-      if (typed) {
-        request = typed;
+      const turn = turnOf(content);
+      if (turn) {
         if (replies.length)
           previousReplies = replies;
         replies = [];
-        for (const m of typed.match(TASK_ID) ?? []) {
-          if (!NOT_TASK_ID.test(m))
-            typedTaskId = m;
+        if (turn.request) {
+          request = turn.request;
+          for (const m of turn.request.match(TASK_ID) ?? []) {
+            if (!NOT_TASK_ID.test(m))
+              typedTaskId = m;
+          }
         }
       }
       if (Array.isArray(content)) {
@@ -5728,15 +6490,23 @@ function digest(transcript, root) {
             continue;
           failed.set(b.tool_use_id, b.is_error === true);
           const use = uses.get(b.tool_use_id);
-          if (use?.name.startsWith("mcp__lanework__")) {
+          if (use?.name.startsWith("mcp__lanework__") && !refused2(b)) {
             const minted = /"taskId":\s*"([^"]+)"/.exec(resultText(b.content));
             if (minted?.[1] && use.name.endsWith("create_review")) {
               mcpTaskId = minted[1];
+              mcpBoardId = boardIdOf(use.input.board_id);
+            }
+            const write = writes.get(b.tool_use_id);
+            if (write) {
+              mcpTaskId = write.card;
+              mcpBoardId = write.board;
             }
           }
         }
       }
     } else if (line.type === "assistant" && Array.isArray(content)) {
+      if (line.isApiErrorMessage)
+        continue;
       for (const b of content) {
         if (b.type === "text" && b.text?.trim())
           replies.push(b.text.trim());
@@ -5744,8 +6514,11 @@ function digest(transcript, root) {
           continue;
         const input = b.input ?? {};
         uses.set(b.id, { name: b.name, input });
-        if (b.name.startsWith("mcp__lanework__") && typeof input.card === "string") {
-          mcpTaskId = input.card;
+        if (b.name.startsWith("mcp__lanework__") && isCardWrite(b.name) && typeof input.card === "string") {
+          writes.set(b.id, {
+            card: input.card,
+            board: boardIdOf(input.board_id)
+          });
         }
         if (["Edit", "Write", "NotebookEdit"].includes(b.name)) {
           const path = input.file_path ?? input.notebook_path;
@@ -5770,8 +6543,14 @@ function digest(transcript, root) {
 `)[0] ?? "", 300),
     ok: failed.has(id) ? !failed.get(id) : null
   }));
+  const final = lastMessage?.trim();
+  if (final && !replies.join(`
+
+`).endsWith(final))
+    replies.push(final);
   return {
     taskId: mcpTaskId ?? typedTaskId,
+    boardId: mcpTaskId ? mcpBoardId : null,
     request,
     lastReply: (replies.length ? replies : previousReplies).join(`
 
@@ -5783,6 +6562,13 @@ function digest(transcript, root) {
 }
 var JS_STRING = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)/.source;
 var CARD_ARG = new RegExp(/["']?\bcard["']?\s*:\s*/.source + JS_STRING, "g");
+var BOARD_ARG = new RegExp(/["']?\bboard_id["']?\s*:\s*/.source + JS_STRING, "g");
+function scriptBoard(blob) {
+  let board = null;
+  for (const m of blob.matchAll(BOARD_ARG))
+    board = unquote(m[1] ?? "");
+  return boardIdOf(board);
+}
 var EXEC_CMD = new RegExp(/exec_command\(\s*\{\s*["']?cmd["']?\s*:\s*/.source + JS_STRING, "g");
 var PATCH_FILE = /\*\*\* (?:Update|Add|Delete) File: ([^\n]+)/g;
 var LANEWORK_CALL = /lanework|\b(?:get_review|toggle_item|update_review|set_status|review_card|create_review|list_reviews)\b/;
@@ -5799,24 +6585,24 @@ function unquote(literal) {
 function findCodexRollout(sessionId) {
   if (!sessionId)
     return null;
-  const base = import_node_path9.join(process.env.CODEX_HOME || import_node_path9.join(import_node_os7.homedir(), ".codex"), "sessions");
+  const base = import_node_path10.join(process.env.CODEX_HOME || import_node_path10.join(import_node_os7.homedir(), ".codex"), "sessions");
   const ls = (dir) => {
     try {
-      return import_node_fs6.readdirSync(dir).sort().reverse();
+      return import_node_fs7.readdirSync(dir).sort().reverse();
     } catch {
       return [];
     }
   };
   let days = 0;
   for (const year of ls(base))
-    for (const month of ls(import_node_path9.join(base, year)))
-      for (const day of ls(import_node_path9.join(base, year, month))) {
+    for (const month of ls(import_node_path10.join(base, year)))
+      for (const day of ls(import_node_path10.join(base, year, month))) {
         if (++days > 3)
           return null;
-        const dir = import_node_path9.join(base, year, month, day);
+        const dir = import_node_path10.join(base, year, month, day);
         const hit = ls(dir).find((name) => name.endsWith(`${sessionId}.jsonl`));
         if (hit)
-          return import_node_path9.join(dir, hit);
+          return import_node_path10.join(dir, hit);
       }
   return null;
 }
@@ -5824,6 +6610,7 @@ var texts = (content) => (Array.isArray(content) ? content : []).map((part) => t
 `).trim();
 function digestCodex(transcript, root, lastMessage) {
   let mcpTaskId = null;
+  let mcpBoardId = null;
   let typedTaskId = null;
   let request = null;
   let replies = [];
@@ -5832,6 +6619,7 @@ function digestCodex(transcript, root, lastMessage) {
   const files = [];
   const commands = [];
   let scriptTaskId = null;
+  let scriptBoardId = null;
   const scriptFiles = [];
   const scriptCommands = [];
   const calls = new Map;
@@ -5888,12 +6676,17 @@ function digestCodex(transcript, root, lastMessage) {
           touch(files, path);
       } else if (item.type === "McpToolCall" && typeof item.server === "string" && item.server.includes("lanework")) {
         const args = item.arguments ?? {};
-        if (typeof args.card === "string")
+        const accepted = !item.error && item.status !== "failed";
+        if (accepted && typeof args.card === "string" && typeof item.tool === "string" && isCardWrite(item.tool)) {
           mcpTaskId = args.card;
-        if (item.tool === "create_review") {
+          mcpBoardId = boardIdOf(args.board_id);
+        }
+        if (accepted && item.tool === "create_review") {
           const minted = /\\?"taskId\\?"\s*:\s*\\?"([^"\\]+)/.exec(JSON.stringify(item.result ?? ""));
-          if (minted?.[1])
+          if (minted?.[1]) {
             mcpTaskId = minted[1];
+            mcpBoardId = boardIdOf(args.board_id);
+          }
         }
       }
       continue;
@@ -5910,8 +6703,10 @@ ${source}`;
       if (p.call_id)
         calls.set(p.call_id, blob);
       if (LANEWORK_CALL.test(blob))
-        for (const m of blob.matchAll(CARD_ARG))
+        for (const m of blob.matchAll(CARD_ARG)) {
           scriptTaskId = unquote(m[1] ?? "");
+          scriptBoardId = scriptBoard(blob);
+        }
       for (const m of blob.matchAll(PATCH_FILE))
         touch(scriptFiles, m[1] ?? "");
       for (const m of blob.matchAll(EXEC_CMD))
@@ -5926,14 +6721,18 @@ ${source}`;
         continue;
       const out = typeof p.output === "string" ? p.output : JSON.stringify(p.output ?? "");
       const minted = /\\?"taskId\\?"\s*:\s*\\?"([^"\\]+)/.exec(out);
-      if (minted?.[1])
+      if (minted?.[1]) {
         scriptTaskId = minted[1];
+        scriptBoardId = scriptBoard(call);
+      }
     }
   }
   const fromStdin = lastMessage?.trim() || null;
   const turn = replies.length ? replies : previousReplies;
+  const boundTask = structured ? mcpTaskId : scriptTaskId;
   return {
-    taskId: (structured ? mcpTaskId : scriptTaskId) ?? typedTaskId,
+    taskId: boundTask ?? typedTaskId,
+    boardId: boundTask ? structured ? mcpBoardId : scriptBoardId : null,
     request,
     lastReply: fromStdin ?? (turn.join(`
 
@@ -5947,8 +6746,8 @@ function opencodeDataDir() {
   if (process.env.OPENCODE_DATA_DIR)
     return process.env.OPENCODE_DATA_DIR;
   if (process.env.XDG_DATA_HOME)
-    return import_node_path9.join(process.env.XDG_DATA_HOME, "opencode");
-  return import_node_path9.join(import_node_os7.homedir(), ".local", "share", "opencode");
+    return import_node_path10.join(process.env.XDG_DATA_HOME, "opencode");
+  return import_node_path10.join(import_node_os7.homedir(), ".local", "share", "opencode");
 }
 var asObject = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 function parseData(raw) {
@@ -6051,8 +6850,8 @@ function opencodeV1Messages(db, sessionId) {
   }
   return messages;
 }
-function readOpencodeSession(sessionId, file = import_node_path9.join(opencodeDataDir(), "opencode.db")) {
-  if (!import_node_fs6.existsSync(file))
+function readOpencodeSession(sessionId, file = import_node_path10.join(opencodeDataDir(), "opencode.db")) {
+  if (!import_node_fs7.existsSync(file))
     return null;
   const sqlite = process.getBuiltinModule?.("node:sqlite");
   if (!sqlite) {
@@ -6084,6 +6883,7 @@ function readOpencodeSession(sessionId, file = import_node_path9.join(opencodeDa
 var OPENCODE_FILE_TOOLS = new Set(["edit", "write", "multiedit", "patch"]);
 function digestOpencode(messages, root) {
   let mcpTaskId = null;
+  let mcpBoardId = null;
   let typedTaskId = null;
   let request = null;
   let replies = [];
@@ -6120,12 +6920,16 @@ function digestOpencode(messages, root) {
     for (const tool of message.tools) {
       const { name, input } = tool;
       if (name.startsWith("lanework_")) {
-        if (typeof input.card === "string")
+        if (tool.status !== "error" && isCardWrite(name) && typeof input.card === "string") {
           mcpTaskId = input.card;
-        if (name.endsWith("create_review")) {
+          mcpBoardId = boardIdOf(input.board_id);
+        }
+        if (tool.status !== "error" && name.endsWith("create_review")) {
           const minted = /\\?"taskId\\?"\s*:\s*\\?"([^"\\]+)/.exec(tool.output);
-          if (minted?.[1])
+          if (minted?.[1]) {
             mcpTaskId = minted[1];
+            mcpBoardId = boardIdOf(input.board_id);
+          }
         }
       }
       if (OPENCODE_FILE_TOOLS.has(name)) {
@@ -6146,6 +6950,7 @@ function digestOpencode(messages, root) {
   }
   return {
     taskId: mcpTaskId ?? typedTaskId,
+    boardId: mcpTaskId ? mcpBoardId : null,
     request,
     lastReply: (replies.length ? replies : previousReplies).join(`
 
@@ -6170,7 +6975,7 @@ async function http(path, init = {}) {
   });
 }
 var BOARD_TTL_MS = 60 * 60 * 1000;
-var BOARDS_FILE = import_node_path9.join(STATE_DIR, "boards.json");
+var BOARDS_FILE = import_node_path10.join(STATE_DIR, "boards.json");
 function boardKey(remote, secret) {
   return [API, sha256(secret).slice(0, 12), remote].join(" ");
 }
@@ -6240,14 +7045,14 @@ function refusal(root, env) {
 `)) {
     if (line.startsWith("+++ ")) {
       current = line.slice(4).replace(/^b\//, "");
-    } else if (line.startsWith("+") && redact(line) !== line) {
+    } else if (line.startsWith("+") && redactSecrets(line) !== line) {
       return `an added line in ${current} looks like a secret`;
     }
   }
   return null;
 }
 function snapshot(root, taskId, untracked = PUSH_WIP_UNTRACKED) {
-  const index = import_node_path9.resolve(root, git(root, ["rev-parse", "--git-path", `lanework-wip-${process.pid}.index`]));
+  const index = import_node_path10.resolve(root, git(root, ["rev-parse", "--git-path", `lanework-wip-${process.pid}.index`]));
   try {
     const env = { GIT_INDEX_FILE: index };
     git(root, ["read-tree", "HEAD"], env);
@@ -6288,18 +7093,22 @@ function snapshot(root, taskId, untracked = PUSH_WIP_UNTRACKED) {
       return { wipRef: null, wipSha: sha };
     }
   } finally {
-    import_node_fs6.rmSync(index, { force: true });
+    import_node_fs7.rmSync(index, { force: true });
   }
 }
 var compactionOf = (input) => input.hook_event_name !== "PreCompact" ? null : input.trigger === "manual" || input.trigger === "auto" ? input.trigger : "unknown";
+var REPLY_MAX = 5000;
 function buildBody(d, extra) {
   const heading = d.replyIsPrevious ? `${AGENT_NAME}'s last message, from the turn BEFORE the request below (it stopped before replying to that one):` : `${AGENT_NAME}'s last message before it stopped:`;
   const body = d.lastReply ? `${heading}
 
-${clip2(redact(d.lastReply), 5000)}` : `${AGENT_NAME} stopped before writing any reply in this session.`;
+${clipTail(redact(d.lastReply), REPLY_MAX)}` : `${AGENT_NAME} stopped before writing any reply in this session.`;
+  const failure = extra.failure ? `[turn failed: ${clip2(redact(extra.failure.error), 60)}] ${AGENT_NAME}'s turn ended on an API error, not a normal stop.${extra.failure.message ? ` The error: ${clip2(redact(extra.failure.message), 300)}` : ""}
+
+` : "";
   const summary = extra.compaction ? `[pre-compact, ${extra.compaction}] ${AGENT_NAME} was about to compact its context: this is where the work stood just before. Its next step is not known here; the agent is reminded to record one after the compaction.
 
-${body}` : body;
+${body}` : `${failure}${body}`;
   return {
     summary,
     request: d.request ? clip2(redact(d.request), 2000) : null,
@@ -6313,7 +7122,7 @@ ${body}` : body;
 }
 async function work(inputFile) {
   const input = readJson(inputFile, {});
-  import_node_fs6.rmSync(inputFile, { force: true });
+  import_node_fs7.rmSync(inputFile, { force: true });
   if (AGENT === "opencode")
     return workOpencode(input);
   if (!input.cwd)
@@ -6326,8 +7135,13 @@ async function work(inputFile) {
   if (!root || !origin)
     return;
   const remote = stripUserinfo(origin);
-  const transcript = import_node_fs6.readFileSync(transcriptPath, "utf8");
-  const d = AGENT === "codex" ? digestCodex(transcript, root, input.last_assistant_message ?? null) : digest(transcript, root);
+  const transcript = import_node_fs7.readFileSync(transcriptPath, "utf8");
+  const failure = input.hook_event_name === "StopFailure" ? {
+    error: input.error || "unknown",
+    message: input.last_assistant_message ?? null
+  } : null;
+  const final = failure ? null : input.last_assistant_message ?? null;
+  const d = AGENT === "codex" ? digestCodex(transcript, root, final) : digest(transcript, root, final);
   const compaction = compactionOf(input);
   if (compaction && input.session_id)
     noteCompactionCard(STATE_DIR, input.session_id, d.taskId);
@@ -6335,18 +7149,33 @@ async function work(inputFile) {
     log(`session ${input.session_id}: no card in the transcript; nothing sent`);
     return;
   }
-  let local = null;
+  const bound = { ...d, taskId: d.taskId, boardId: liveBoardId(d.boardId) };
+  const local = openLocal(bound, remote);
   try {
-    local = localBoardFor(remote);
-  } catch (error) {
-    log(`local board unavailable: ${String(error)}`);
-  }
-  try {
-    await checkpointTo(local, { ...d, taskId: d.taskId }, input, root, remote, {
-      compaction
+    await checkpointTo(local, bound, input, root, remote, {
+      compaction,
+      failure
     });
   } finally {
     local?.store.close();
+  }
+}
+function liveBoardId(boardId) {
+  if (!boardId)
+    return null;
+  try {
+    return boardIdOf(movedBoardId(boardId)) ?? boardId;
+  } catch (error) {
+    log(`local board unavailable: ${String(error)}`);
+    return boardId;
+  }
+}
+function openLocal(d, remote) {
+  try {
+    return d.boardId ? localBoardById(d.boardId) : localBoardFor(remote);
+  } catch (error) {
+    log(`local board unavailable: ${String(error)}`);
+    return null;
   }
 }
 async function workOpencode(input) {
@@ -6370,16 +7199,73 @@ async function workOpencode(input) {
     log(`session ${input.session_id}: no card in the transcript; nothing sent`);
     return;
   }
-  let local = null;
+  const bound = { ...d, taskId: d.taskId, boardId: liveBoardId(d.boardId) };
+  const local = openLocal(bound, remote);
   try {
-    local = localBoardFor(remote);
-  } catch (error) {
-    log(`local board unavailable: ${String(error)}`);
-  }
-  try {
-    await checkpointTo(local, { ...d, taskId: d.taskId }, input, root, remote);
+    await checkpointTo(local, bound, input, root, remote);
   } finally {
     local?.store.close();
+  }
+}
+var PENDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+var PENDING_BATCH = 20;
+var failureFile = () => import_node_path10.join(STATE_DIR, "failure.json");
+var pendingFile = (session) => import_node_path10.join(STATE_DIR, `pending-${sha256(session ?? "")}.json`);
+var retryable = (status) => status >= 500 || status === 408 || status === 429;
+function recordFailure(taskId, reason) {
+  log(`checkpoint for ${taskId} not delivered: ${reason}`);
+  try {
+    writeJson(failureFile(), {
+      at: Date.now(),
+      taskId,
+      reason: clip2(redact(reason), 200)
+    });
+  } catch {}
+}
+function savePending(session, pending) {
+  import_node_fs7.mkdirSync(STATE_DIR, { recursive: true, mode: 448 });
+  const file = pendingFile(session);
+  const tmp = `${file}.${process.pid}.tmp`;
+  import_node_fs7.writeFileSync(tmp, JSON.stringify(pending), { mode: 384 });
+  import_node_fs7.renameSync(tmp, file);
+}
+async function sendPending(secret) {
+  let names;
+  try {
+    names = import_node_fs7.readdirSync(STATE_DIR).filter((n) => n.startsWith("pending-") && n.endsWith(".json"));
+  } catch {
+    return;
+  }
+  for (const name of names.sort().slice(0, PENDING_BATCH)) {
+    const file = import_node_path10.join(STATE_DIR, name);
+    const pending = readJson(file, null);
+    if (!pending || pending.api !== API || Date.now() - pending.at > PENDING_TTL_MS) {
+      import_node_fs7.rmSync(file, { force: true });
+      continue;
+    }
+    try {
+      const boardId = liveBoardId(boardIdOf(pending.boardId)) ?? await boardFor(pending.remote, secret);
+      if (!boardId) {
+        import_node_fs7.rmSync(file, { force: true });
+        continue;
+      }
+      const res = await http(paths.itemCheckpoints(boardId, pending.taskId), {
+        method: "POST",
+        secret,
+        body: JSON.stringify(pending.body)
+      });
+      if (res.ok) {
+        import_node_fs7.rmSync(file, { force: true });
+        log(`sent the checkpoint for ${pending.taskId} that was saved earlier`);
+      } else if (retryable(res.status)) {
+        return;
+      } else {
+        import_node_fs7.rmSync(file, { force: true });
+        log(`saved checkpoint for ${pending.taskId}: ${res.status}; dropped`);
+      }
+    } catch {
+      return;
+    }
   }
 }
 async function checkpointTo(local, d, input, root, remote, options = {}) {
@@ -6395,47 +7281,97 @@ async function checkpointTo(local, d, input, root, remote, options = {}) {
   const head = tryGit(root, ["rev-parse", "HEAD"]);
   const status = tryGit(root, ["status", "--porcelain"]) ?? "";
   const diff = tryGit(root, ["diff", "HEAD"]) ?? "";
-  const code = sha256([d.taskId, head, status, sha256(diff)].join("\x00"));
-  const stateFile = import_node_path9.join(STATE_DIR, `session-${sha256(input.session_id ?? "")}.json`);
+  const code = sha256([d.boardId ?? "", d.taskId, head, status, sha256(diff)].join("\x00"));
+  const stateFile = import_node_path10.join(STATE_DIR, `session-${sha256(input.session_id ?? "")}.json`);
   const last = readJson(stateFile, null);
-  if (!options.compaction && last && last.code === code && Date.now() - last.at < THIN_MS)
+  if (!options.compaction && !options.failure && last && last.code === code && Date.now() - last.at < THIN_MS)
     return;
-  const boardId = local ? null : await boardFor(remote, secret);
-  if (!local && !boardId)
-    return;
+  let boardId = null;
+  let offline = null;
+  let onRepo = true;
+  if (local) {
+    onRepo = !d.boardId || localBoardOnRepo(local, remote);
+  } else if (d.boardId) {
+    boardId = d.boardId;
+    try {
+      onRepo = await boardFor(remote, secret) === d.boardId;
+    } catch {
+      onRepo = false;
+    }
+  } else {
+    try {
+      boardId = await boardFor(remote, secret);
+    } catch (error) {
+      offline = `board lookup: ${String(error)}`;
+    }
+    if (!boardId && !offline)
+      return;
+  }
+  if (options.compaction && input.session_id) {
+    const board = local ? { id: local.projectId, name: localBoardName(local) } : boardId ? { id: boardId } : null;
+    if (board)
+      noteCompactionBoard(STATE_DIR, input.session_id, board);
+  }
   const pushed = last?.pushedCode === code ? last.wip : null;
-  const wip = PUSH_WIP ? pushed ?? snapshot(root, d.taskId) : { wipRef: null, wipSha: null };
+  const wip = PUSH_WIP && !offline && onRepo ? pushed ?? snapshot(root, d.taskId) : { wipRef: null, wipSha: null };
   const body = buildBody(d, {
     host: import_node_os7.hostname(),
     session: input.session_id ?? null,
-    git: {
+    git: onRepo ? {
       branch: tryGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]),
       head,
       wipRef: wip.wipRef,
       wipSha: wip.wipSha,
       diffStat: clip2(tryGit(root, ["diff", "HEAD", "--stat"]) ?? "", 3000) || null
-    },
-    compaction: options.compaction ?? null
+    } : {},
+    compaction: options.compaction ?? null,
+    failure: options.failure ?? null
   });
   if (local) {
     try {
       writeLocalCheckpoint(local, d.taskId, body, AGENT);
     } catch (error) {
-      log(`local checkpoint for ${d.taskId}: ${String(error)}`);
+      recordFailure(d.taskId, `local board: ${String(error)}`);
       return;
     }
   } else {
-    const res = await http(paths.itemCheckpoints(boardId, d.taskId), {
-      method: "POST",
-      secret,
-      body: JSON.stringify(body)
+    const keep = () => savePending(input.session_id ?? null, {
+      at: Date.now(),
+      api: API,
+      remote,
+      boardId: d.boardId,
+      taskId: d.taskId,
+      body
     });
-    if (!res.ok) {
-      if ([403, 404, 409].includes(res.status))
+    let res = null;
+    if (!offline) {
+      try {
+        res = await http(paths.itemCheckpoints(boardId, d.taskId), {
+          method: "POST",
+          secret,
+          body: JSON.stringify(body)
+        });
+      } catch (error) {
+        offline = String(error);
+      }
+    }
+    if (!res?.ok) {
+      if (res && !d.boardId && [403, 404, 409].includes(res.status)) {
         evictBoard(remote, secret);
-      log(`checkpoint for ${d.taskId}: ${res.status} ${clip2(await res.text(), 300)}`);
+      }
+      const reason = res ? `${res.status} ${clip2(await res.text(), 300)}` : offline ?? "no answer";
+      recordFailure(d.taskId, reason);
+      if (!res || retryable(res.status)) {
+        try {
+          keep();
+        } catch (error) {
+          log(`could not save the checkpoint for later: ${String(error)}`);
+        }
+      }
       return;
     }
+    import_node_fs7.rmSync(pendingFile(input.session_id ?? null), { force: true });
+    await sendPending(secret);
   }
   const state = {
     at: Date.now(),
@@ -6447,6 +7383,8 @@ async function checkpointTo(local, d, input, root, remote, options = {}) {
   writeJson(stateFile, state);
   if (options.compaction)
     log(`pre-compact checkpoint for ${d.taskId} (${options.compaction})`);
+  if (options.failure)
+    log(`stop-failure checkpoint for ${d.taskId} (${options.failure.error})`);
 }
 function boundTaskId(input) {
   if (!input.cwd || AGENT === "opencode")
@@ -6457,7 +7395,7 @@ function boundTaskId(input) {
   const root = tryGit(input.cwd, ["rev-parse", "--show-toplevel"]);
   if (!root || !tryGit(root, ["remote", "get-url", "origin"]))
     return null;
-  const transcript = import_node_fs6.readFileSync(transcriptPath, "utf8");
+  const transcript = import_node_fs7.readFileSync(transcriptPath, "utf8");
   return (AGENT === "codex" ? digestCodex(transcript, root, null) : digest(transcript, root)).taskId;
 }
 function remindAfterCompaction(input) {
@@ -6473,13 +7411,13 @@ function remindAfterCompaction(input) {
     log(`after compaction: ${clip2(taskId, 40)} is not a task id; no reminder`);
     return;
   }
-  process.stdout.write(sessionStartOutput(compactReminder(taskId)));
+  process.stdout.write(sessionStartOutput(compactReminder(taskId, marker.board)));
   log(`after compaction: reminded the agent to checkpoint ${taskId}`);
 }
 async function setup(token) {
   if (!token?.startsWith(TOKEN_PREFIXES.registration)) {
     console.error(`usage: bun apps/desktop/electron/hook/lanework-checkpoint.ts setup <lw_reg_…>
-` + `Mint the token at ${API}/setup ("Create registration token").`);
+` + `Simpler: run \`lanework login\`, or sign in from the desktop app. A script can mint the token with POST ${API}/v1/tokens/registration while signed in.`);
     process.exit(1);
   }
   const res = await http(paths.machinesRegister(), {
@@ -6506,7 +7444,7 @@ async function setup(token) {
     console.error("the credential could not be read back");
     process.exit(1);
   }
-  console.log(`enrolled as machine ${machineId}; credential saved to ${credentialLocation(API)}. Revoke it at ${API}/setup.`);
+  console.log(`enrolled as machine ${machineId}; credential saved to ${credentialLocation(API)}. Revoke it at ${DASH_MACHINES_URL}.`);
 }
 var SELF = process.argv[1] ?? "";
 async function main() {
@@ -6556,7 +7494,7 @@ async function main() {
   if (ARGS.flags.has("plugin") && desktopHookInstalled())
     return;
   try {
-    const stdin = import_node_fs6.readFileSync(0, "utf8");
+    const stdin = import_node_fs7.readFileSync(0, "utf8");
     let input = {};
     try {
       input = JSON.parse(stdin);
@@ -6567,9 +7505,12 @@ async function main() {
     }
     if (input.hook_event_name === "PreCompact" && input.session_id)
       markCompaction(STATE_DIR, input.session_id);
-    import_node_fs6.mkdirSync(STATE_DIR, { recursive: true, mode: 448 });
-    const file = import_node_path9.join(STATE_DIR, `input-${process.pid}-${Date.now()}.json`);
-    import_node_fs6.writeFileSync(file, stdin, { mode: 384 });
+    if (input.hook_event_name === "PreCompact" && AGENT === "claude-code")
+      process.stdout.write(`${PRECOMPACT_INSTRUCTION}
+`);
+    import_node_fs7.mkdirSync(STATE_DIR, { recursive: true, mode: 448 });
+    const file = import_node_path10.join(STATE_DIR, `input-${process.pid}-${Date.now()}.json`);
+    import_node_fs7.writeFileSync(file, stdin, { mode: 384 });
     const flags = process.argv.slice(2).filter((a) => !ARGS.positional.includes(a));
     import_node_child_process6.spawn(process.execPath, [SELF, ...flags, "worker", file], {
       detached: true,
@@ -6579,5 +7520,5 @@ async function main() {
     log(`hook failed: ${String(error)}`);
   }
 }
-if (import_node_path9.basename(SELF).startsWith("lanework-checkpoint"))
+if (import_node_path10.basename(SELF).startsWith("lanework-checkpoint"))
   main();
