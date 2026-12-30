@@ -58,7 +58,7 @@ var import_node_fs7 = require("node:fs");
 var import_node_os7 = require("node:os");
 var import_node_path10 = require("node:path");
 
-// node_modules/.bun/@lanework+contracts@0.14.0/node_modules/@lanework/contracts/dist/index.js
+// node_modules/.bun/@lanework+contracts@0.15.0/node_modules/@lanework/contracts/dist/index.js
 var LOOPBACK_CALLBACK_PATH = "/oauth/callback";
 var PROJECT_AVATAR_COLORS = [
   "slate",
@@ -841,6 +841,7 @@ var sequencedEventShape = obj({
   seq: int(1, Number.MAX_SAFE_INTEGER),
   event: transcriptEventShape
 });
+var SEND_STATES = ["sent", "denied", "expired", "failed"];
 var CLOSING_REASONS = [
   "shutdown",
   "restart",
@@ -870,6 +871,12 @@ var assistantWrappedEventShape = alt(obj({
   previous: idShape,
   summary: str(MOBILE_LIMITS.turnTextChars, { min: 1 })
 }), obj({ clientId: clientIdShape, error: errorBodyShape }));
+var sendStateEventShape = obj({
+  sendId: idShape,
+  project: idShape,
+  conversation: idShape,
+  state: oneOf(SEND_STATES)
+});
 var closingEventShape = obj({
   reason: oneOf(CLOSING_REASONS)
 });
@@ -879,6 +886,7 @@ var isNeedsEvent = guard(needsEventShape);
 var isEndpointChangedEvent = guard(endpointChangedEventShape);
 var isClosingEvent = guard(closingEventShape);
 var isAssistantWrappedEvent = guard(assistantWrappedEventShape);
+var isSendStateEvent = guard(sendStateEventShape);
 var assistantMessageShape = turnViewShape;
 var isAssistantMessage = guard(assistantMessageShape);
 var needsItemShape = union("kind", {
@@ -991,7 +999,11 @@ var MOBILE_METHODS = {
       conversation: idShape,
       text: str(16000, { min: 1 })
     }),
-    result: obj({ engine: engineStateViewShape, held: bool() })
+    result: obj({
+      engine: engineStateViewShape,
+      held: bool(),
+      sendId: opt(idShape)
+    })
   },
   "sessions.stop": {
     scope: "sessions:write",
@@ -1198,7 +1210,8 @@ var named = {
   NeedsEvent: needsEventShape,
   EndpointChangedEvent: endpointChangedEventShape,
   ClosingEvent: closingEventShape,
-  AssistantWrappedEvent: assistantWrappedEventShape
+  AssistantWrappedEvent: assistantWrappedEventShape,
+  SendStateEvent: sendStateEventShape
 };
 var all = { ...named };
 for (const method of Object.keys(MOBILE_METHODS)) {
@@ -6119,7 +6132,7 @@ function remindableBoard(board) {
   const name = board.name?.trim();
   return name && REMINDABLE_BOARD_NAME.test(name) ? { id: board.id, name } : { id: board.id };
 }
-var PRECOMPACT_INSTRUCTION = `When you write the summary, keep: the user's exact words and titles as they typed them; every standing "do not" rule; every open question; and the last tool result, saying whether it finished. Mark each check result (a build, typecheck, lint or test run) as "before compaction", so it is not taken as current.`;
+var PRECOMPACT_INSTRUCTION = 'When you write the summary, do not list every user message. Keep the exact words of only the last 15; from older ones, earlier summaries included, keep only the decisions, rules and questions still in force. Always keep every standing "do not" rule, every open question, and the last tool result, saying whether it finished. Mark each check result (a build, typecheck, lint or test run) as "before compaction", so it is not taken as current.';
 function compactReminder(taskId, board) {
   const on = remindableBoard(board);
   const boardText = on ? ` on board ${on.name ? `${on.name} (${on.id})` : on.id}` : "";
